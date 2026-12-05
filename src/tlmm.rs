@@ -9,6 +9,17 @@
 
 use crate::qwen35::QK;
 use crate::tl::{code_weights, BLOCK_BYTES, ROWS, SCALE_OFF, SIGN_OFF};
+
+/// Bytes per 16-row x 128-value block and the offset of its f16 scales: ternary TL layout, or the
+/// 1-bit layout of b1.rs (`bin`). Every function here takes `bin` and reads either.
+#[inline]
+pub(crate) fn blk_bytes(bin: bool) -> usize {
+    if bin { crate::b1::BLOCK_BYTES } else { BLOCK_BYTES }
+}
+#[inline]
+fn scale_off(bin: bool) -> usize {
+    if bin { crate::b1::SCALE_OFF } else { SCALE_OFF }
+}
 use rayon::prelude::*;
 
 const KS: usize = QK / 8; // k-steps of 8 values per block
@@ -82,9 +93,10 @@ pub fn quantize127(x: &[f32], q: &mut [i8], s: &mut [f32], span: usize) {
 
 /// Row multipliers of one span (`bps` blocks of a 16-row group starting at block b0):
 /// m[bb][r] = round(127·d_rb / D_r), dv[rp] = [D/127 of row 2rp (x2), of row 2rp+1 (x2)].
-fn span_scales(g: &[u8], b0: usize, bps: usize, m: &mut [[i8; 16]], dv: &mut [[f32; 4]; 8]) {
+fn span_scales(g: &[u8], bin: bool, b0: usize, bps: usize, m: &mut [[i8; 16]], dv: &mut [[f32; 4]; 8]) {
+    let (bb_, so) = (blk_bytes(bin), scale_off(bin));
     let d = |b: usize, r: usize| {
-        let o = (b0 + b) * BLOCK_BYTES + SCALE_OFF + 2 * r;
+        let o = (b0 + b) * bb_ + so + 2 * r;
         crate::gguf::f16_to_f32(u16::from_le_bytes([g[o], g[o + 1]]))
     };
     let mut dmax = [0f32; ROWS];
@@ -104,9 +116,16 @@ fn span_scales(g: &[u8], b0: usize, bps: usize, m: &mut [[i8; 16]], dv: &mut [[f
 
 /// Scalar decode of one 16-row block into the SMMLA layout, weights multiplied by the row
 /// multipliers: wp[rp][j] = values 8j..8j+8 of row 2rp, then of row 2rp+1.
-pub fn decode_ref(blk: &[u8], mrow: &[i8; 16], wp: &mut [i8]) {
+pub fn decode_ref(blk: &[u8], bin: bool, mrow: &[i8; 16], wp: &mut [i8]) {
     let mut rows = [[0i8; QK]; ROWS];
     for (r, row) in rows.iter_mut().enumerate() {
+        if bin {
+            for (k, v) in row.iter_mut().enumerate() {
+                let bit = (blk[(k / 8) * 16 + r] >> (k % 8)) & 1;
+                *v = if bit == 1 { mrow[r] } else { mrow[r].wrapping_neg() };
+            }
+            continue;
+        }
         for t in 0..43 {
             let byte = blk[(t / 2) * 16 + r];
             let c = if t % 2 == 0 { byte & 15 } else { byte >> 4 };
@@ -134,6 +153,45 @@ pub fn decode_ref(blk: &[u8], mrow: &[i8; 16], wp: &mut [i8]) {
 mod neon {
     use super::*;
     use std::arch::aarch64::*;
+
+    /// The 128 columns of one block (column k = value k of the 16 rows), times the row multipliers.
+    /// Ternary: per triple, 3 table lookups give the trits, sign as (w ^ m) - m. Binary: bit k of
+    /// each row's byte k/8 selects +m or -m.
+    #[inline(always)]
+    pub unsafe fn columns(blk: &[u8], bin: bool, mrow: &[i8; 16]) -> [int8x16_t; QK] {
+        let mv = vld1q_s8(mrow.as_ptr());
+        let p = blk.as_ptr();
+        let mut col = [vdupq_n_s8(0); QK];
+        if bin {
+            let nv = vnegq_s8(mv);
+            for b in 0..16 {
+                let v = vld1q_u8(p.add(b * 16));
+                for j in 0..8 {
+                    col[8 * b + j] = vbslq_s8(vtstq_u8(v, vdupq_n_u8(1 << j)), mv, nv);
+                }
+            }
+            return col;
+        }
+        let tab = |k: usize| -> int8x16_t {
+            let a: [i8; 16] = std::array::from_fn(|c| if c < 14 { code_weights(c as u8)[k] as i8 } else { 0 });
+            vld1q_s8(a.as_ptr())
+        };
+        let tabs = [tab(0), tab(1), tab(2)];
+        let low = vdupq_n_u8(15);
+        for t in 0..43 {
+            let cv = vld1q_u8(p.add((t / 2) * 16));
+            let c = if t % 2 == 0 { vandq_u8(cv, low) } else { vshrq_n_u8::<4>(cv) };
+            let sv = vld1q_u8(p.add(SIGN_OFF + (t / 8) * 16));
+            let m = vreinterpretq_s8_u8(vtstq_u8(sv, vdupq_n_u8(1 << (t % 8))));
+            for k in 0..3 {
+                if 3 * t + k < QK {
+                    let w = vqtbl1q_s8(tabs[k], c);
+                    col[3 * t + k] = vmulq_s8(vsubq_s8(veorq_s8(w, m), m), mv);
+                }
+            }
+        }
+        col
+    }
 
     /// 16x16 byte transpose: v[r] (row r) -> v[c] (column c).
     #[inline(always)]
@@ -168,28 +226,12 @@ mod neon {
     /// (one column each), sign as (w ^ m) - m, times the row multipliers; then 16x16 transposes to
     /// rows and 64-bit zips into row pairs.
     #[target_feature(enable = "neon")]
-    pub unsafe fn decode(blk: &[u8], mrow: &[i8; 16], wp: &mut [i8]) {
-        debug_assert!(blk.len() >= BLOCK_BYTES && wp.len() >= WP);
-        let tab = |k: usize| -> int8x16_t {
-            let a: [i8; 16] = std::array::from_fn(|c| if c < 14 { code_weights(c as u8)[k] as i8 } else { 0 });
-            vld1q_s8(a.as_ptr())
-        };
-        let tabs = [tab(0), tab(1), tab(2)];
-        let mv = vld1q_s8(mrow.as_ptr());
-        let p = blk.as_ptr();
-        let low = vdupq_n_u8(15);
+    pub unsafe fn decode(blk: &[u8], bin: bool, mrow: &[i8; 16], wp: &mut [i8]) {
+        debug_assert!(blk.len() >= blk_bytes(bin) && wp.len() >= WP);
         let mut col = [vdupq_n_u8(0); QK];
-        for t in 0..43 {
-            let cv = vld1q_u8(p.add((t / 2) * 16));
-            let c = if t % 2 == 0 { vandq_u8(cv, low) } else { vshrq_n_u8::<4>(cv) };
-            let sv = vld1q_u8(p.add(SIGN_OFF + (t / 8) * 16));
-            let m = vreinterpretq_s8_u8(vtstq_u8(sv, vdupq_n_u8(1 << (t % 8))));
-            for k in 0..3 {
-                if 3 * t + k < QK {
-                    let w = vqtbl1q_s8(tabs[k], c);
-                    col[3 * t + k] = vreinterpretq_u8_s8(vmulq_s8(vsubq_s8(veorq_s8(w, m), m), mv));
-                }
-            }
+        let c = columns(blk, bin, mrow);
+        for k in 0..QK {
+            col[k] = vreinterpretq_u8_s8(c[k]);
         }
         let o = wp.as_mut_ptr() as *mut u64;
         for mm in 0..8 {
@@ -215,7 +257,8 @@ mod neon {
     /// [(2rp, 2tp), (2rp, 2tp+1), (2rp+1, 2tp), (2rp+1, 2tp+1)]. Per span: decode its blocks, then
     /// 8x8 register tiles sum int32 over the whole span and take one float step.
     #[target_feature(enable = "neon,i8mm")]
-    pub unsafe fn group(g: &[u8], nb: usize, x: &XPairs, acc: &mut [f32], wp: &mut [i8]) {
+    pub unsafe fn group(g: &[u8], bin: bool, nb: usize, x: &XPairs, acc: &mut [f32], wp: &mut [i8]) {
+        let bb_ = blk_bytes(bin);
         let tp2 = x.ntp / 2;
         let bps = x.span / QK;
         let ns = nb / bps;
@@ -224,10 +267,10 @@ mod neon {
         let mut m = [[0i8; 16]; 8];
         let xq = x.q.as_ptr();
         for si in 0..ns {
-            span_scales(g, si * bps, bps, &mut m, &mut dv);
+            span_scales(g, bin, si * bps, bps, &mut m, &mut dv);
             for bb in 0..bps {
                 let b = si * bps + bb;
-                decode(&g[b * BLOCK_BYTES..(b + 1) * BLOCK_BYTES], &m[bb], &mut wp[bb * WP..(bb + 1) * WP]);
+                decode(&g[b * bb_..(b + 1) * bb_], bin, &m[bb], &mut wp[bb * WP..(bb + 1) * WP]);
             }
             for rq in 0..2 {
                 for tq in 0..tp2 / 4 {
@@ -262,7 +305,8 @@ mod neon {
 }
 
 /// Scalar version of neon::group (tests, non-aarch64).
-pub fn group_ref(g: &[u8], nb: usize, x: &XPairs, acc: &mut [f32]) {
+pub fn group_ref(g: &[u8], bin: bool, nb: usize, x: &XPairs, acc: &mut [f32]) {
+    let bb_ = blk_bytes(bin);
     let tp2 = x.ntp / 2;
     let bps = x.span / QK;
     let ns = nb / bps;
@@ -271,10 +315,10 @@ pub fn group_ref(g: &[u8], nb: usize, x: &XPairs, acc: &mut [f32]) {
     let mut dv = [[0f32; 4]; 8];
     let mut m = [[0i8; 16]; 8];
     for si in 0..ns {
-        span_scales(g, si * bps, bps, &mut m, &mut dv);
+        span_scales(g, bin, si * bps, bps, &mut m, &mut dv);
         for bb in 0..bps {
             let b = si * bps + bb;
-            decode_ref(&g[b * BLOCK_BYTES..(b + 1) * BLOCK_BYTES], &m[bb], &mut wp[bb * WP..(bb + 1) * WP]);
+            decode_ref(&g[b * bb_..(b + 1) * bb_], bin, &m[bb], &mut wp[bb * WP..(bb + 1) * WP]);
         }
         for rp in 0..8 {
             for tp in 0..tp2 {
@@ -370,9 +414,9 @@ pub mod sme {
     }
 
     /// Scalar decode into the SMOPA layout: out[j][r][c] = value 4j+c of row r, times mrow[r].
-    pub fn decode_ref(blk: &[u8], mrow: &[i8; 16], out: &mut [i8]) {
+    pub fn decode_ref(blk: &[u8], bin: bool, mrow: &[i8; 16], out: &mut [i8]) {
         let mut wp = vec![0i8; WP];
-        super::decode_ref(blk, mrow, &mut wp);
+        super::decode_ref(blk, bin, mrow, &mut wp);
         for r in 0..ROWS {
             for k in 0..QK {
                 // decode_ref (SMMLA layout): wp[((r/2)*KS + k/8)*16 + 8*(r%2) + k%8]
@@ -389,29 +433,9 @@ pub mod sme {
         /// NEON decode into the SMOPA layout (as decode_ref): columns as in neon::decode, then
         /// byte/halfword zips of 4 columns give 16 rows x 4 values per k-step.
         #[target_feature(enable = "neon")]
-        pub unsafe fn decode(blk: &[u8], mrow: &[i8; 16], out: &mut [i8]) {
-            debug_assert!(blk.len() >= BLOCK_BYTES && out.len() >= KB);
-            let tab = |k: usize| -> int8x16_t {
-                let a: [i8; 16] = std::array::from_fn(|c| if c < 14 { code_weights(c as u8)[k] as i8 } else { 0 });
-                vld1q_s8(a.as_ptr())
-            };
-            let tabs = [tab(0), tab(1), tab(2)];
-            let mv = vld1q_s8(mrow.as_ptr());
-            let p = blk.as_ptr();
-            let low = vdupq_n_u8(15);
-            let mut col = [vdupq_n_s8(0); QK];
-            for t in 0..43 {
-                let cv = vld1q_u8(p.add((t / 2) * 16));
-                let c = if t % 2 == 0 { vandq_u8(cv, low) } else { vshrq_n_u8::<4>(cv) };
-                let sv = vld1q_u8(p.add(SIGN_OFF + (t / 8) * 16));
-                let m = vreinterpretq_s8_u8(vtstq_u8(sv, vdupq_n_u8(1 << (t % 8))));
-                for k in 0..3 {
-                    if 3 * t + k < QK {
-                        let w = vqtbl1q_s8(tabs[k], c);
-                        col[3 * t + k] = vmulq_s8(vsubq_s8(veorq_s8(w, m), m), mv);
-                    }
-                }
-            }
+        pub unsafe fn decode(blk: &[u8], bin: bool, mrow: &[i8; 16], out: &mut [i8]) {
+            debug_assert!(blk.len() >= blk_bytes(bin) && out.len() >= KB);
+            let col = super::super::neon::columns(blk, bin, mrow);
             let o = out.as_mut_ptr();
             for j in 0..QK / 4 {
                 let (c0, c1, c2, c3) = (col[4 * j], col[4 * j + 1], col[4 * j + 2], col[4 * j + 3]);
@@ -487,7 +511,8 @@ pub mod sme {
 
         /// One 16-row group against all tokens: acc[i * ntp + t], ntp = nch * 64.
         #[target_feature(enable = "neon")]
-        pub unsafe fn group(g: &[u8], nb: usize, x: &XSme, acc: &mut [f32], wb: &mut [i8], zb: &mut [i32]) {
+        pub unsafe fn group(g: &[u8], bin: bool, nb: usize, x: &XSme, acc: &mut [f32], wb: &mut [i8], zb: &mut [i32]) {
+            let bb_ = blk_bytes(bin);
             let ntp = x.nch * CH;
             let bps = 1024 / QK;
             let ns = nb / bps;
@@ -495,10 +520,10 @@ pub mod sme {
             let mut dv = [[0f32; 4]; 8];
             let mut m = [[0i8; 16]; 8];
             for si in 0..ns {
-                span_scales(g, si * bps, bps, &mut m, &mut dv);
+                span_scales(g, bin, si * bps, bps, &mut m, &mut dv);
                 for bb in 0..bps {
                     let b = si * bps + bb;
-                    decode(&g[b * BLOCK_BYTES..(b + 1) * BLOCK_BYTES], &m[bb], &mut wb[bb * KB..(bb + 1) * KB]);
+                    decode(&g[b * bb_..(b + 1) * bb_], bin, &m[bb], &mut wb[bb * KB..(bb + 1) * KB]);
                 }
                 span(wb.as_ptr(), x.q.as_ptr().add(si * 256 * 256), x.kst * 256, x.nch, zb.as_mut_ptr());
                 let xs = x.s.as_ptr().add(si * ntp);
@@ -522,10 +547,10 @@ pub mod sme {
     }
 
     /// out[t * rows + r] = W x_t with the SME kernel (span must be 1024).
-    pub fn gemm(packed: &[u8], rows: usize, cols: usize, x: &XSme, nt: usize, out: &mut [f32]) {
+    pub fn gemm(packed: &[u8], bin: bool, rows: usize, cols: usize, x: &XSme, nt: usize, out: &mut [f32]) {
         let (nb, ng, ntp) = (cols / QK, rows / ROWS, x.nch * CH);
         assert!(cols % 1024 == 0 && x.kst == cols / 4 && out.len() >= nt * rows);
-        let gb = nb * BLOCK_BYTES;
+        let gb = nb * blk_bytes(bin);
         let op = OutPtr(out.as_mut_ptr());
         let op = &op;
         (0..ng).into_par_iter().for_each_init(
@@ -533,7 +558,7 @@ pub mod sme {
             |(acc, wb, zb), g| {
                 #[cfg(target_arch = "aarch64")]
                 unsafe {
-                    imp::group(&packed[g * gb..(g + 1) * gb], nb, x, acc, wb, zb)
+                    imp::group(&packed[g * gb..(g + 1) * gb], bin, nb, x, acc, wb, zb)
                 };
                 #[cfg(not(target_arch = "aarch64"))]
                 unreachable!("{:?}", (wb.len(), zb.len()));
@@ -548,8 +573,8 @@ pub mod sme {
     }
 
     #[cfg(target_arch = "aarch64")]
-    pub fn decode_fast(blk: &[u8], mrow: &[i8; 16], out: &mut [i8]) {
-        unsafe { imp::decode(blk, mrow, out) }
+    pub fn decode_fast(blk: &[u8], bin: bool, mrow: &[i8; 16], out: &mut [i8]) {
+        unsafe { imp::decode(blk, bin, mrow, out) }
     }
 }
 
@@ -563,10 +588,10 @@ pub fn available() -> bool {
 }
 
 /// out[t * rows + r] = W x_t for all tokens of `x`. `packed`: TL layout of a rows x cols matrix.
-pub fn gemm(packed: &[u8], rows: usize, cols: usize, x: &XPairs, out: &mut [f32]) {
+pub fn gemm(packed: &[u8], bin: bool, rows: usize, cols: usize, x: &XPairs, out: &mut [f32]) {
     let (nb, ng, nt, tp2) = (cols / QK, rows / ROWS, x.nt, x.ntp / 2);
     assert!(x.nb == nb && out.len() >= nt * rows && cols % x.span == 0);
-    let gb = nb * BLOCK_BYTES;
+    let gb = nb * blk_bytes(bin);
     let op = OutPtr(out.as_mut_ptr());
     let op = &op;
     let bps = x.span / QK;
@@ -576,14 +601,14 @@ pub fn gemm(packed: &[u8], rows: usize, cols: usize, x: &XPairs, out: &mut [f32]
             let grp = &packed[g * gb..(g + 1) * gb];
             #[cfg(target_arch = "aarch64")]
             if available() {
-                unsafe { neon::group(grp, nb, x, acc, wp) };
+                unsafe { neon::group(grp, bin, nb, x, acc, wp) };
             } else {
-                group_ref(grp, nb, x, acc);
+                group_ref(grp, bin, nb, x, acc);
             }
             #[cfg(not(target_arch = "aarch64"))]
             {
                 let _ = &wp;
-                group_ref(grp, nb, x, acc);
+                group_ref(grp, bin, nb, x, acc);
             }
             for rp in 0..8 {
                 for tp in 0..tp2 {
@@ -624,13 +649,13 @@ mod tests {
         let mrow: [i8; 16] = std::array::from_fn(|r| 90 + 2 * r as i8);
         for blk in packed.chunks_exact(BLOCK_BYTES) {
             let (mut a, mut b) = (vec![0i8; WP], vec![1i8; WP]);
-            decode_ref(blk, &mrow, &mut a);
+            decode_ref(blk, false, &mrow, &mut a);
             #[cfg(target_arch = "aarch64")]
             unsafe {
-                neon::decode(blk, &mrow, &mut b)
+                neon::decode(blk, false, &mrow, &mut b)
             };
             #[cfg(not(target_arch = "aarch64"))]
-            decode_ref(blk, &mrow, &mut b);
+            decode_ref(blk, false, &mrow, &mut b);
             assert_eq!(a, b);
         }
     }
@@ -660,7 +685,7 @@ mod tests {
             let (q, s) = xs_for(nt, cols, QK);
             let x = XPairs::pack(&q, &s, nt, cols, QK);
             let mut out = vec![0f32; nt * rows];
-            gemm(&packed, rows, cols, &x, &mut out);
+            gemm(&packed, false, rows, cols, &x, &mut out);
             let want = want_exact(&ptq, &trits, &q, &s, rows, cols, nt);
             for i in 0..out.len() {
                 assert!((out[i] - want[i]).abs() <= 1e-4 * want[i].abs().max(1.0), "nt {nt} {i}: {} vs {}", out[i], want[i]);
@@ -677,14 +702,14 @@ mod tests {
         let (q, s) = xs_for(nt, cols, 1024);
         let x = XPairs::pack(&q, &s, nt, cols, 1024);
         let mut out = vec![0f32; nt * rows];
-        gemm(&packed, rows, cols, &x, &mut out);
+        gemm(&packed, false, rows, cols, &x, &mut out);
         // same arithmetic in scalar code
         let nb = cols / QK;
         let gb = nb * BLOCK_BYTES;
         let tp2 = x.ntp / 2;
         let mut acc = vec![0f32; 8 * tp2 * 4];
         for g in 0..rows / ROWS {
-            group_ref(&packed[g * gb..(g + 1) * gb], nb, &x, &mut acc);
+            group_ref(&packed[g * gb..(g + 1) * gb], false, nb, &x, &mut acc);
             for rp in 0..8 {
                 for tp in 0..tp2 {
                     for lane in 0..4 {
@@ -726,11 +751,11 @@ mod tests {
         let mrow: [i8; 16] = std::array::from_fn(|r| 80 + 3 * r as i8);
         for blk in packed.chunks_exact(BLOCK_BYTES) {
             let (mut a, mut b) = (vec![0i8; QK * 16], vec![1i8; QK * 16]);
-            sme::decode_ref(blk, &mrow, &mut a);
+            sme::decode_ref(blk, false, &mrow, &mut a);
             #[cfg(target_arch = "aarch64")]
-            sme::decode_fast(blk, &mrow, &mut b);
+            sme::decode_fast(blk, false, &mrow, &mut b);
             #[cfg(not(target_arch = "aarch64"))]
-            sme::decode_ref(blk, &mrow, &mut b);
+            sme::decode_ref(blk, false, &mrow, &mut b);
             assert_eq!(a, b);
         }
     }
@@ -746,9 +771,9 @@ mod tests {
         for nt in [1, 17, 64, 100, 130] {
             let (q, s) = xs_for(nt, cols, 1024);
             let mut want = vec![0f32; nt * rows];
-            gemm(&packed, rows, cols, &XPairs::pack(&q, &s, nt, cols, 1024), &mut want);
+            gemm(&packed, false, rows, cols, &XPairs::pack(&q, &s, nt, cols, 1024), &mut want);
             let mut got = vec![0f32; nt * rows];
-            sme::gemm(&packed, rows, cols, &sme::XSme::pack(&q, &s, nt, cols, 1024), nt, &mut got);
+            sme::gemm(&packed, false, rows, cols, &sme::XSme::pack(&q, &s, nt, cols, 1024), nt, &mut got);
             for i in 0..got.len() {
                 assert!((got[i] - want[i]).abs() <= 1e-5 * want[i].abs().max(1.0), "nt {nt} {i}: {} vs {}", got[i], want[i]);
             }
@@ -769,12 +794,12 @@ mod tests {
             let (q, s) = xs_for(nt, cols, sp);
             let mut out = vec![0f32; nt * rows];
             let x = XPairs::pack(&q, &s, nt, cols, sp);
-            gemm(&packed, rows, cols, &x, &mut out);
+            gemm(&packed, false, rows, cols, &x, &mut out);
             let t0 = std::time::Instant::now();
             let reps = 5;
             for _ in 0..reps {
                 let x = XPairs::pack(&q, &s, nt, cols, sp);
-                gemm(&packed, rows, cols, &x, &mut out);
+                gemm(&packed, false, rows, cols, &x, &mut out);
             }
             let e = t0.elapsed().as_secs_f64() / reps as f64;
             println!("smmla gemm (span {sp}) {rows}x{cols} nt={nt}: {:.1} ms = {:.2} ms/token, {:.0} GMAC/s", e * 1e3, e * 1e3 / nt as f64,
@@ -784,12 +809,12 @@ mod tests {
             for nt in [64, 128, 256] {
                 let (q, s) = xs_for(nt, cols, 1024);
                 let mut out = vec![0f32; nt * rows];
-                sme::gemm(&packed, rows, cols, &sme::XSme::pack(&q, &s, nt, cols, 1024), nt, &mut out);
+                sme::gemm(&packed, false, rows, cols, &sme::XSme::pack(&q, &s, nt, cols, 1024), nt, &mut out);
                 let t0 = std::time::Instant::now();
                 let reps = 5;
                 for _ in 0..reps {
                     let x = sme::XSme::pack(&q, &s, nt, cols, 1024);
-                    sme::gemm(&packed, rows, cols, &x, nt, &mut out);
+                    sme::gemm(&packed, false, rows, cols, &x, nt, &mut out);
                 }
                 let e = t0.elapsed().as_secs_f64() / reps as f64;
                 println!("sme gemm {rows}x{cols} nt={nt}: {:.1} ms = {:.2} ms/token, {:.0} GMAC/s", e * 1e3, e * 1e3 / nt as f64,

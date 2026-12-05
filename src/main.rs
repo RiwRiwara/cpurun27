@@ -23,6 +23,7 @@
 //!   -m eval     KL(HF || ours) and top-1 agreement over ~1k tokens (<dir>/golden_eval.bin from scripts/eval_qwen.py)
 //!   -m calib    record activation statistics on built-in text -> <dir>/imatrix.bin (used by -q q4)
 
+mod b1;
 mod calib_text;
 mod gguf;
 mod qwen35;

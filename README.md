@@ -168,7 +168,7 @@ quality: a smaller or faster model is not a better one.
 | **Bonsai 2.5 27B** | **cpurun27** | 6.2 GB | 7.2 GB | 62–65 | 15.4–15.7 | 8.8 |
 | Bonsai 2.5 27B | stock llama.cpp (`Q2_0`) | 7.7 GB | 9.3 GB | 24–25 | 5.8–6.4 | 6.6 |
 | Bonsai 2.5 27B | ik_llama.cpp | 6.2 GB | 7.1 GB | 6 | 2.5–2.6 | 11.2 |
-| **Bonsai 27B 1-bit** | **cpurun27** | 3.8 GB | 6.4 GB | 66–71 | 15.4–15.8 | 10.7 |
+| **Bonsai 27B 1-bit** | **cpurun27** | 3.8 GB | 4.3 GB | 67–70 | 18.0–18.2 | 10.4 |
 | Bonsai 27B 1-bit | stock llama.cpp | 3.8 GB | 5.3 GB | 28–29 | 5.7–6.3 | 11.5 |
 | **Bonsai 2 9B** | **cpurun27** | 2.0 GB | 2.2 GB | 178–201 | 38–40 | 9.2 |
 | **Bonsai 2 4B** | **cpurun27** | 0.95 GB | 1.5 GB | 204–219 | 68–70 | 10.6 |
@@ -185,8 +185,11 @@ quality: a smaller or faster model is not a better one.
   Gemma 4 E4B's RSS is below its file size (not investigated).
   Llama 3.1 8B's KV cache is larger (no linear-attention layers), so it needs more RAM than its file.
 - **Busy cores** is the server's CPU time divided by the wall time of the test (12 = all cores busy).
-- **1-bit Bonsai 27B** runs on cpurun27's ternary kernels (each ±1 weight stored as a trit), so it
-  needs about as much RAM as the ternary 27B; a native 1-bit kernel would bring it near the file size.
+- **1-bit Bonsai 27B** has its own kernel ([src/b1.rs](src/b1.rs)): the weights stay 1-bit in
+  memory (1.125 bits each with the scales, a 3.6 GB `.tl` file), so RAM is near the file size. Each
+  input is split into two int8 halves (~11 bits), which matches llama.cpp (KL 0.0001, top-1 100%).
+  `CPURUN_B1_SPLIT=0` uses one int8 half instead: decode 23–24 tok/s, but KL 0.004 (top-1 97.9%).
+  Before this kernel (weights stored as trits) it ran at 15.4–15.8 tok/s in 6.4 GB.
 - Stock llama.cpp cannot read the `PTQ1_0` files (that type is only in PrismML's fork and
   ik_llama.cpp), so it runs PrismML's `Q2_0` file of the same model. Stock llama.cpp here is build
   `489b744` (December 2026); the Qwen3.5 9B numbers above are from it and are faster than the
@@ -239,6 +242,7 @@ target/release/cpurun27 $M -m eval                                           # K
 | `CPURUN_STATE=0`, `CPURUN_STATE_DIR`, `CPURUN_STATE_GB` | prompt states on disk (default `~/.cpurun27/state`, 8 GB) |
 | `CPURUN_KV=f16` | f16 K/V cache instead of int8 |
 | `CPURUN_ATTN_DEC=0` | previous decode attention path |
+| `CPURUN_B1_SPLIT=0` | 1-bit models: faster int8 input (~+30% decode, KL 0.004 instead of 0.0001) |
 
 </details>
 
@@ -251,7 +255,7 @@ target/release/cpurun27 $M -m eval                                           # K
 | Ternary Bonsai 2 9B (`PTQ1_0.gguf`) | 2.5 GB | works, 33–39 tok/s |
 | Ternary Bonsai 2 4B (`PTQ1_0.gguf`) | 1.5 GB | works, ~68 tok/s; KL 0.003, top-1 99.5% vs ik_llama.cpp |
 | Ternary Bonsai 2 2B (`PTQ1_0.gguf`) | 0.8 GB | works, ~132 tok/s; KL 0.002, top-1 98.5% vs ik_llama.cpp |
-| 1-bit Bonsai 27B (`Q1_0.gguf`) | 6.4 GB | works, ~15.5 tok/s (no MTP head); KL 0.002, top-1 98.2% vs stock llama.cpp. The binary weights run on the ternary kernels for now, so RAM is that of the ternary model, not of the 3.8 GB file |
+| 1-bit Bonsai 27B (`Q1_0.gguf`) | 4.3 GB | works, ~18 tok/s (no MTP head); KL 0.0001, top-1 100% vs stock llama.cpp. Own 1-bit kernel: RAM near the 3.8 GB file |
 
 The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwen3 0.6B–4B
 (safetensors, f32 / Q8 / Q4); that code is still here with its golden tests.

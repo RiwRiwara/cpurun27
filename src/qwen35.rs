@@ -94,20 +94,6 @@ pub fn ptq1_decode(b: &[u8], out: &mut [i8; QK]) -> f32 {
     f16_to_f32(u16::from_le_bytes([b[26], b[27]]))
 }
 
-/// Q1_0 (1-bit Bonsai: per 128 values an f16 scale d, then one bit each, 1 = +d, 0 = -d; ggml-quants.c
-/// dequantize_row_q1_0) rewritten as PTQ1_0 blocks with trits +-1 and the same f16 scale, so the ternary
-/// kernels run binary weights unchanged. Used only to build the TL cache.
-pub fn q1_to_ptq1(q1: &[u8]) -> Vec<u8> {
-    const Q1_BLK: usize = 18;
-    let mut out = vec![0u8; q1.len() / Q1_BLK * BLK];
-    for (src, dst) in q1.chunks_exact(Q1_BLK).zip(out.chunks_exact_mut(BLK)) {
-        let t: [i8; QK] = std::array::from_fn(|j| if (src[2 + j / 8] >> (j % 8)) & 1 == 1 { 1 } else { -1 });
-        dst.copy_from_slice(&ptq1_encode(&t, 1.0));
-        dst[26..28].copy_from_slice(&src[0..2]); // the scale, bit for bit
-    }
-    out
-}
-
 /// Encoder from ggml-quants.c quantize_row_ptq1_0_ref (trits given directly).
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn ptq1_encode(t: &[i8; QK], d: f32) -> [u8; BLK] {
@@ -343,8 +329,9 @@ fn row_ptq1(row: &[u8], xq: &[i8], xs: &[f32], x8: &[i32]) -> f32 {
 
 /// A matmul weight of the model.
 pub enum Mat {
-    /// PTQ1_0 rows, with the Hadamard transform its input needs (index into `Qwen35::rots`)
-    Ternary { data: &'static [u8], rows: usize, cols: usize, rot: Option<usize>, tl: Option<&'static [u8]> },
+    /// PTQ1_0 rows, with the Hadamard transform its input needs (index into `Qwen35::rots`). `bin`:
+    /// Q1_0 (1-bit) weights, held only in `tl` in the b1 layout (b1.rs), `data` empty.
+    Ternary { data: &'static [u8], rows: usize, cols: usize, rot: Option<usize>, tl: Option<&'static [u8]>, bin: bool },
     /// small float matrix (BF16/F32 in the file), as f32
     F32 { w: Vec<f32>, rows: usize, cols: usize },
 }
@@ -1300,10 +1287,13 @@ fn tl_cache(path: &std::path::Path, g: &Gguf) -> std::io::Result<HashMap<String,
     use std::io::Write;
     let meta = std::fs::metadata(path)?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-    let key = format!("tl v1 rows{} blk{} | {}@{}", crate::tl::ROWS, crate::tl::BLOCK_BYTES, meta.len(), mtime);
     let tied = !g.tensors.contains_key("output.weight"); // version 2: the token embedding is also the output matrix
     let mut names: Vec<&String> = g.tensors.iter().filter(|(n, t)| (t.ty == T_PTQ1_0 || t.ty == T_Q1_0) && (tied || n.as_str() != "token_embd.weight")).map(|(n, _)| n).collect();
     names.sort();
+    // Q1_0 (1-bit) matrices are repacked to the b1 layout, PTQ1_0 to the ternary TL layout
+    let has_q1 = names.iter().any(|n| g.tensors[*n].ty == T_Q1_0);
+    let b1_key = if has_q1 { format!(" b1 blk{}", crate::b1::BLOCK_BYTES) } else { String::new() };
+    let key = format!("tl v1 rows{} blk{}{} | {}@{}", crate::tl::ROWS, crate::tl::BLOCK_BYTES, b1_key, meta.len(), mtime);
     let cpath = std::path::PathBuf::from(format!("{}.tl", path.display()));
     let open_map = |p: &std::path::Path| -> std::io::Result<Option<HashMap<String, &'static [u8]>>> {
         let f = std::fs::File::open(p)?;
@@ -1351,7 +1341,8 @@ fn tl_cache(path: &std::path::Path, g: &Gguf) -> std::io::Result<HashMap<String,
     // header with offsets first (sizes are known), then the data, 64-byte aligned
     let sizes: Vec<usize> = names.iter().map(|n| {
         let ti = &g.tensors[*n];
-        ti.rows() / crate::tl::ROWS * (ti.cols() / QK) * crate::tl::BLOCK_BYTES
+        let bb = if ti.ty == T_Q1_0 { crate::b1::BLOCK_BYTES } else { crate::tl::BLOCK_BYTES };
+        ti.rows() / crate::tl::ROWS * (ti.cols() / QK) * bb
     }).collect();
     let mut hdr: Vec<u8> = TL_MAGIC.to_vec();
     let w64 = |h: &mut Vec<u8>, v: usize| h.extend((v as u64).to_le_bytes());
@@ -1377,7 +1368,7 @@ fn tl_cache(path: &std::path::Path, g: &Gguf) -> std::io::Result<HashMap<String,
     for (i, n) in names.iter().enumerate() {
         let (data, ti) = g.data(n)?;
         let packed = if ti.ty == T_Q1_0 {
-            crate::tl::repack(&q1_to_ptq1(data), ti.rows(), ti.cols())
+            crate::b1::repack(data, ti.rows(), ti.cols())
         } else {
             crate::tl::repack(data, ti.rows(), ti.cols())
         };
@@ -1862,11 +1853,11 @@ impl Qwen35 {
                     } else {
                         None
                     };
-                    Ok(Mat::Ternary { data, rows, cols, rot, tl: tl_map.get(name).copied() })
+                    Ok(Mat::Ternary { data, rows, cols, rot, tl: tl_map.get(name).copied(), bin: false })
                 }
-                // binary weights live only in the TL cache (as +-1 trits): no raw fallback path
+                // binary weights live only in the TL cache (b1 layout, 1.125 bits each): no raw fallback path
                 T_Q1_0 => match tl_map.get(name).copied() {
-                    Some(tl) => Ok(Mat::Ternary { data: &[], rows, cols, rot: None, tl: Some(tl) }),
+                    Some(tl) => Ok(Mat::Ternary { data: &[], rows, cols, rot: None, tl: Some(tl), bin: true }),
                     None => Err(ioerr(format!("{name}: Q1_0 weights need the TL kernel (unset CPURUN_TL=0)"))),
                 },
                 T_F32 | T_BF16 => Ok(Mat::F32 { w: g.f32(name)?, rows, cols }),
@@ -1928,7 +1919,7 @@ impl Qwen35 {
         let emb_rot = if block > 0 { Some(rot_for(cfg.dim, false)?) } else { None };
         let out = match out {
             Some(m) => m,
-            None => Mat::Ternary { data: emb, rows: et.rows(), cols: et.cols(), rot: emb_rot, tl: tl_map.get("token_embd.weight").copied() },
+            None => Mat::Ternary { data: emb, rows: et.rows(), cols: et.cols(), rot: emb_rot, tl: tl_map.get("token_embd.weight").copied(), bin: emb_q1 },
         };
 
         let kv_dim = cfg.n_kv_heads * cfg.head_dim;
@@ -1992,7 +1983,7 @@ impl Qwen35 {
                     out.par_iter_mut().enumerate().with_min_len(8).for_each(|(i, o)| *o = dot(&w[i * cols..(i + 1) * cols], x));
                 }
             }
-            Mat::Ternary { data, rows, cols, rot, tl } => {
+            Mat::Ternary { data, rows, cols, rot, tl, bin } => {
                 let (rows, cols) = (*rows, *cols);
                 let xin: &[f32] = match rot {
                     Some(r) => {
@@ -2003,6 +1994,26 @@ impl Qwen35 {
                     }
                     None => x,
                 };
+                if let (true, Some(packed)) = (*bin, tl) {
+                    let nb = cols / QK;
+                    let tsize = nb * crate::b1::TBLOCK;
+                    let mut tables = std::mem::take(&mut self.tables);
+                    tables.resize(2 * tsize, 0);
+                    let mut xs = vec![0f32; 2 * nb];
+                    if crate::b1::split() {
+                        crate::b1::prep_split(xin, &mut tables, &mut xs);
+                        let mut o2 = vec![0f32; 2 * rows];
+                        crate::b1::matmul_tok(&[(packed, rows)], cols, &tables, tsize, &xs, 2, &mut [&mut o2[..]]);
+                        for r in 0..rows {
+                            out[r] = o2[r] + o2[rows + r];
+                        }
+                    } else {
+                        crate::b1::prep(xin, &mut self.x128, &mut tables, &mut xs);
+                        crate::b1::matmul_tok(&[(packed, rows)], cols, &tables, tsize, &xs, 1, &mut [out]);
+                    }
+                    self.tables = tables;
+                    return;
+                }
                 if let Some(packed) = tl {
                     let mut tables = std::mem::take(&mut self.tables);
                     if tl_mode() == TlMode::I16 {
@@ -2585,12 +2596,12 @@ impl Qwen35 {
     /// a token does not depend on how many tokens are in the batch (bit-identical).
     fn matmul_batch(&mut self, ws: &[&Mat], x: &[f32], nt: usize, outs: &mut [&mut [f32]]) {
         let first = match ws.first() {
-            Some(Mat::Ternary { tl: Some(_), rot, cols, .. }) => Some((*rot, *cols)),
+            Some(Mat::Ternary { tl: Some(_), rot, cols, bin, .. }) => Some((*rot, *cols, *bin)),
             _ => None,
         };
         let tl_ok = first.is_some()
             && tl_mode() == TlMode::I8
-            && ws.iter().all(|w| matches!(w, Mat::Ternary { tl: Some(_), rot, cols, .. } if Some((*rot, *cols)) == first));
+            && ws.iter().all(|w| matches!(w, Mat::Ternary { tl: Some(_), rot, cols, bin, .. } if Some((*rot, *cols, *bin)) == first));
         if !tl_ok {
             let cols = x.len() / nt;
             for t in 0..nt {
@@ -2605,7 +2616,7 @@ impl Qwen35 {
             return;
         }
         let tm = std::time::Instant::now();
-        let (rot, cols) = first.unwrap();
+        let (rot, cols, bin) = first.unwrap();
         let nb = cols / QK;
         if nt >= gemm_min() && crate::tlmm::available() {
             // many tokens (prefill): decode each weight block once, multiply all tokens with SMMLA
@@ -2628,7 +2639,7 @@ impl Qwen35 {
                 let xs = crate::tlmm::sme::XSme::pack(&q, &s, nt, cols, sp);
                 for (w, o) in ws.iter().zip(outs.iter_mut()) {
                     if let Mat::Ternary { tl: Some(p), rows, .. } = w {
-                        crate::tlmm::sme::gemm(p, *rows, cols, &xs, nt, o);
+                        crate::tlmm::sme::gemm(p, bin, *rows, cols, &xs, nt, o);
                     }
                 }
                 self.prof.0 += tm.elapsed().as_secs_f64();
@@ -2637,9 +2648,47 @@ impl Qwen35 {
             let xp = crate::tlmm::XPairs::pack(&q, &s, nt, cols, sp);
             for (w, o) in ws.iter().zip(outs.iter_mut()) {
                 if let Mat::Ternary { tl: Some(p), rows, .. } = w {
-                    crate::tlmm::gemm(p, *rows, cols, &xp, o);
+                    crate::tlmm::gemm(p, bin, *rows, cols, &xp, o);
                 }
             }
+            self.prof.0 += tm.elapsed().as_secs_f64();
+            return;
+        }
+        let mats: Vec<(&[u8], usize)> = ws.iter().map(|w| match w {
+            Mat::Ternary { tl: Some(p), rows, .. } => (*p, *rows),
+            _ => unreachable!(),
+        }).collect();
+        if bin {
+            // 1-bit: no rotation (the Q1_0 Bonsai files have no Hadamard folding)
+            debug_assert!(rot.is_none());
+            let tsize = nb * crate::b1::TBLOCK;
+            let mut tables = std::mem::take(&mut self.tables);
+            tables.resize(2 * nt * tsize, 0);
+            let mut xs = vec![0f32; 2 * nt * nb];
+            if crate::b1::split() {
+                // token t -> pseudo-tokens 2t (high part) and 2t+1 (low part)
+                for t in 0..nt {
+                    crate::b1::prep_split(&x[t * cols..(t + 1) * cols], &mut tables[2 * t * tsize..(2 * t + 2) * tsize], &mut xs[2 * t * nb..(2 * t + 2) * nb]);
+                }
+                let mut o2: Vec<Vec<f32>> = mats.iter().map(|&(_, rows)| vec![0f32; 2 * nt * rows]).collect();
+                {
+                    let mut o2r: Vec<&mut [f32]> = o2.iter_mut().map(|v| &mut v[..]).collect();
+                    crate::b1::matmul_tok(&mats, cols, &tables, tsize, &xs, 2 * nt, &mut o2r);
+                }
+                for ((o, v), &(_, rows)) in outs.iter_mut().zip(&o2).zip(&mats) {
+                    for t in 0..nt {
+                        for r in 0..rows {
+                            o[t * rows + r] = v[2 * t * rows + r] + v[(2 * t + 1) * rows + r];
+                        }
+                    }
+                }
+            } else {
+                for t in 0..nt {
+                    crate::b1::prep(&x[t * cols..(t + 1) * cols], &mut self.x128, &mut tables[t * tsize..(t + 1) * tsize], &mut xs[t * nb..(t + 1) * nb]);
+                }
+                crate::b1::matmul_tok(&mats, cols, &tables, tsize, &xs, nt, outs);
+            }
+            self.tables = tables;
             self.prof.0 += tm.elapsed().as_secs_f64();
             return;
         }
@@ -2654,10 +2703,6 @@ impl Qwen35 {
                 &mut tables[t * tsize..(t + 1) * tsize], &mut xs[t * nb..(t + 1) * nb], par);
         }
         self.buf = b;
-        let mats: Vec<(&[u8], usize)> = ws.iter().map(|w| match w {
-            Mat::Ternary { tl: Some(p), rows, .. } => (*p, *rows),
-            _ => unreachable!(),
-        }).collect();
         crate::tl::matmul_tok(&mats, cols, &tables, tsize, &xs, nt, outs);
         self.tables = tables;
         self.prof.0 += tm.elapsed().as_secs_f64();
