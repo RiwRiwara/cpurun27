@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>cpurun27 thread race</title>
+<style>
+  :root {
+    --bg: #ffffff; --line: #d1d9e0; --track: #eef1f4; --text: #1f2328; --muted: #59636e;
+    --accent: #257de0; --other: #a8b1bb; --ok: #1a7f37; --off: #e3e8ee;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); width: 1200px; height: 675px; overflow: hidden; }
+  .wrap { padding: 38px 52px 0; height: 100%; display: flex; flex-direction: column; }
+  header { display: flex; justify-content: space-between; align-items: flex-start; }
+  h1 { font-size: 34px; font-weight: 700; letter-spacing: -.02em; display: flex; align-items: center; gap: 14px; }
+  .badge { font-size: 15px; font-weight: 700; letter-spacing: .05em; padding: 5px 11px; border-radius: 8px;
+           background: #ddf4ff; color: #0969da; }
+  .sub { margin-top: 8px; font-size: 17px; color: var(--muted); }
+  .sub b { color: var(--text); font-weight: 600; }
+  .clock { font: 600 30px/1 ui-monospace, "SF Mono", Menlo, monospace; text-align: right; padding-top: 4px; }
+  .lanes { margin-top: 34px; display: grid; gap: 22px; }
+  .lane { display: grid; grid-template-columns: 250px 1fr 190px; align-items: center; gap: 28px; }
+  .who { display: flex; flex-direction: column; gap: 7px; }
+  .n { font-size: 30px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .n small { font-size: 17px; font-weight: 600; color: var(--muted); margin-left: 6px; }
+  .eng { font-size: 15px; font-weight: 600; color: var(--muted); }
+  .ours .eng { color: var(--accent); }
+  .cores { display: flex; gap: 3px; }
+  .cores i { width: 11px; height: 11px; border-radius: 2px; background: var(--off); }
+  .cores i.on { background: var(--other); }
+  .ours .cores i.on { background: var(--accent); }
+  .track { position: relative; height: 34px; background: var(--track); border-radius: 17px; overflow: hidden; }
+  .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--other); border-radius: 17px; }
+  .ours .fill { background: var(--accent); }
+  .stat { text-align: right; font-variant-numeric: tabular-nums; }
+  .stat b { font-size: 30px; font-weight: 700; }
+  .ours .stat b { color: var(--accent); }
+  .stat em { font-style: normal; font-size: 15px; color: var(--muted); margin-left: 5px; }
+  .stat div { font-size: 15px; color: var(--muted); margin-top: 3px; }
+  .done .stat div { color: var(--ok); font-weight: 600; }
+  footer { margin-top: auto; display: flex; justify-content: space-between; font-size: 14px; color: var(--muted);
+           padding: 14px 2px 22px; border-top: 1px solid var(--line); }
+  #note.ok { color: var(--ok); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1><span class="badge">CPU ONLY</span>More threads, more speed</h1>
+      <div class="sub"><b>Apple M6</b> · 12 CPU cores · no GPU · <b>Bonsai 27B</b> · same prompt, same answer</div>
+    </div>
+    <div class="clock" id="clock">0.0 s</div>
+  </header>
+  <div class="lanes" id="lanes"></div>
+  <footer><span id="foot"></span><span id="note"></span></footer>
+</div>
+<script>
+// window.RACE = {runs: [{name, label, ours, threads, tokens, first_s, total_s, decode_tok_s, events}], foot}
+// window.render(t, note) draws the state t seconds after every run received the prompt.
+const R = window.RACE, CORES = 12;
+document.getElementById("foot").textContent = R.foot;
+const lanes = document.getElementById("lanes");
+const rows = R.runs.map(run => {
+  const el = document.createElement("div");
+  el.className = "lane" + (run.ours ? " ours" : "");
+  const dots = Array.from({ length: CORES }, (_, i) => `<i class="${i < run.threads ? "on" : ""}"></i>`).join("");
+  el.innerHTML = `<div class="who"><div class="n">${run.threads}<small>threads</small></div>
+      <div class="cores">${dots}</div><div class="eng">${run.name}</div></div>
+    <div class="track"><div class="fill"></div></div>
+    <div class="stat"><b>–</b><em>tok/s</em><div></div></div>`;
+  lanes.appendChild(el);
+  run.chars = run.events.reduce((n, e) => n + e[1].length, 0);
+  return el;
+});
+const textAt = (run, t) => { let s = ""; for (const [et, d] of run.events) { if (et <= t) s += d; else break; } return s; };
+window.render = (t, note) => {
+  document.getElementById("clock").textContent = t.toFixed(1) + " s";
+  const n = document.getElementById("note");
+  n.textContent = note || ""; n.classList.toggle("ok", (note || "").startsWith("✓"));
+  R.runs.forEach((run, i) => {
+    const el = rows[i], text = textAt(run, t), done = t >= run.total_s;
+    const toks = done ? run.tokens : Math.round(run.tokens * text.length / run.chars);
+    const rate = done ? run.decode_tok_s : (t > run.first_s + 0.5 && toks > 1 ? (toks - 1) / (t - run.first_s) : null);
+    el.classList.toggle("done", done);
+    el.querySelector(".fill").style.width = (100 * toks / run.tokens).toFixed(2) + "%";
+    el.querySelector(".stat b").textContent = rate ? rate.toFixed(1) : "–";
+    el.querySelector(".stat div").textContent =
+      done ? `✓ done in ${run.total_s.toFixed(1)} s` : t < run.first_s ? "reading prompt…" : "writing…";
+  });
+};
+window.render(0);
+</script>
+</body>
+</html>
