@@ -39,22 +39,28 @@ def main():
     ap.add_argument("--port", type=int, default=8094)
     ap.add_argument("--prefill-step", type=int, default=0,
                     help="process the prompt in chunks of this many tokens (less memory); 0 = all at once")
+    ap.add_argument("--cpu", action="store_true", help="run on the CPU only (MLX's CPU backend), not the GPU")
     ap.add_argument("--keep-vision", action="store_true", help="keep the FP16 vision tower in memory")
     a = ap.parse_args()
     pack = Path(a.pack).resolve()
     sys.path.insert(0, str(pack / "runtime"))
 
     import mlx.core as mx
+    if a.cpu:  # before mlx-vlm is imported: it creates its generation stream on the default device
+        mx.set_default_device(mx.cpu)
     from jinja2.sandbox import ImmutableSandboxedEnvironment
     from mlx_vlm import stream_generate
     from vision_artifact import load_vl_model
 
+    if a.cpu:  # mlx-vlm sets a Metal wired-memory limit, which has no meaning on the CPU
+        import contextlib, mlx_vlm.generate.dispatch as dispatch
+        dispatch.wired_limit = lambda *args, **kw: contextlib.nullcontext()
     t0 = time.time()
     model, processor, _ = load_vl_model(pack)
     if not a.keep_vision:
         model.vision_tower = None  # text only; frees ~0.9 GB of FP16 weights
         mx.clear_cache()
-    print(f"loaded in {time.time() - t0:.1f} s, {mx.get_active_memory() / 1e9:.2f} GB on the GPU", flush=True)
+    print(f"loaded in {time.time() - t0:.1f} s, {mx.get_active_memory() / 1e9:.2f} GB on {"the CPU" if a.cpu else "the GPU"}", flush=True)
     template = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True).from_string(
         (pack / "chat_template.jinja").read_text())
     lock = threading.Lock()
