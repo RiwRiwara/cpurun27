@@ -13,8 +13,8 @@ cpurun27 is a small inference engine in Rust for
 build of Qwen3.8-27B (weights in {−1, 0, +1}, 1.76 bits per weight, 5.9 GB). It comes with an
 OpenAI-compatible server, a chat page, tool calls, thinking mode and a prompt cache on disk.
 
-<p align="center"><img src="docs/img/race.gif" alt="The same prompt answered by cpurun27 on the CPU, llama.cpp on the CPU and llama.cpp on the Metal GPU, replayed side by side" width="820"></p>
-<p align="center"><sub>Each engine ran alone on the same Mac with the same model file; the recordings are replayed side by side in real time.<br>On this prompt cpurun27 on the CPU finishes with llama.cpp on the GPU, and all three give the same answer, word for word.</sub></p>
+<p align="center"><img src="docs/img/race.gif" alt="The same prompt answered by cpurun27 on the CPU, llama.cpp on the CPU and llama.cpp on the Metal GPU, replayed together" width="820"></p>
+<p align="center"><sub>Each engine ran alone on the same Mac with the same model file; the recordings are replayed together in real time.<br>On this prompt cpurun27 on the CPU finishes together with llama.cpp on the GPU, and all three write the same answer, word for word.</sub></p>
 
 - **~2.6x faster than llama.cpp on the CPU** with the same model file (13.9 vs 5.3 tok/s), in less
   memory (7.2 vs 8.0 GB).

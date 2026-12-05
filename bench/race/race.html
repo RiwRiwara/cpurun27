@@ -5,103 +5,123 @@
 <title>cpurun27 race replay</title>
 <style>
   :root {
-    --bg: #0d1117; --panel: #151b23; --line: #2a313c; --text: #f0f6fc; --muted: #9198a1;
-    --accent: #338ced; --done: #3fb950;
+    --bg: #ffffff; --soft: #f6f8fa; --line: #d1d9e0; --track: #eef1f4; --text: #1f2328; --muted: #59636e;
+    --accent: #257de0; --other: #a8b1bb; --ok: #1a7f37;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   }
   * { box-sizing: border-box; margin: 0; }
   body { background: var(--bg); color: var(--text); width: 1200px; height: 675px; overflow: hidden; }
-  .wrap { padding: 30px 36px 0; height: 100%; display: flex; flex-direction: column; }
-  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
-  .kicker { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-  .prompt { margin-top: 8px; font-size: 15px; color: var(--text); max-width: 860px; line-height: 1.4; }
-  .clock { text-align: right; }
-  .clock b { display: block; font: 600 34px/1 ui-monospace, "SF Mono", Menlo, monospace; margin-top: 6px; }
-  .ff { height: 16px; margin-top: 6px; font-size: 12px; color: var(--muted); }
-  .ff.ok { color: var(--done); }
-  .ff { white-space: nowrap; }
-  .done .status .dot { display: none; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 22px; flex: 1; min-height: 0; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px;
-          display: flex; flex-direction: column; min-height: 0; }
-  .card.ours { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-  .top { display: flex; justify-content: space-between; align-items: flex-start; }
-  .name { font-size: 18px; font-weight: 600; }
-  .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
-  .rate { text-align: right; }
-  .rate b { font: 600 30px/1 ui-monospace, "SF Mono", Menlo, monospace; }
-  .ours .rate b { color: var(--accent); }
-  .rate span { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
-  .bar { height: 4px; background: var(--line); border-radius: 2px; margin: 14px 0 10px; overflow: hidden; }
-  .bar i { display: block; height: 100%; width: 0; background: var(--muted); border-radius: 2px; }
-  .ours .bar i { background: var(--accent); }
-  .status { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
-  .status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
-                 margin-right: 6px; vertical-align: 1px; }
-  .done .status .dot { background: var(--done); }
-  .out { margin-top: 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow: hidden;
-         color: #d1d7e0; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end;
-         -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 56px); }
-  .out b { color: var(--text); font-weight: 600; }
-  .done .status .st { color: var(--done); }
-  .out .caret { display: inline-block; width: 7px; height: 15px; background: var(--muted); vertical-align: -2px; }
-  .ours .out .caret { background: var(--accent); }
-  footer { text-align: center; font-size: 12px; color: var(--muted); padding: 14px 0 16px; }
+  .wrap { padding: 34px 44px 0; height: 100%; display: flex; flex-direction: column; }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+  h1 span { color: var(--muted); font-weight: 400; }
+  .clock { font: 600 22px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
+  .clock small { font: 400 13px -apple-system, sans-serif; color: var(--muted); margin-right: 8px; }
+  .spec { margin-top: 14px; display: flex; gap: 28px; font-size: 13px; color: var(--muted); }
+  .spec b { color: var(--text); font-weight: 600; margin-left: 6px; }
+  .lanes { margin-top: 22px; display: grid; gap: 12px; }
+  .sep { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--muted);
+         letter-spacing: .06em; text-transform: uppercase; margin: 2px 0 -2px; }
+  .sep::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+  .hw { display: inline-block; font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 7px;
+        border-radius: 6px; margin-right: 8px; vertical-align: 2px; }
+  .hw.CPU { background: #ddf4ff; color: #0969da; }
+  .hw.GPU { background: #fff1e5; color: #bc4c00; }
+  .lane { display: grid; grid-template-columns: 230px 1fr 170px; align-items: center; gap: 22px; }
+  .who b { display: block; font-size: 16px; font-weight: 600; }
+  .who .nm { display: inline; font-size: 16px; color: var(--text); margin: 0; }
+  .who .sub { display: block; font-size: 12.5px; color: var(--muted); margin-top: 3px; padding-left: 0; }
+  .track { position: relative; height: 26px; background: var(--track); border-radius: 13px; overflow: hidden; }
+  .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--other); border-radius: 13px; }
+  .ours .fill { background: var(--accent); }
+  .count { position: absolute; right: 12px; top: 0; line-height: 26px; font-size: 12px; color: var(--muted);
+           font-variant-numeric: tabular-nums; }
+  .count.over { color: #ffffff; }
+  .stat { text-align: right; font-variant-numeric: tabular-nums; }
+  .stat b { font-size: 20px; font-weight: 600; }
+  .ours .stat b { color: var(--accent); }
+  .stat em { font-style: normal; font-size: 12px; color: var(--muted); margin-left: 4px; }
+  .stat div { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .done .stat div { color: var(--ok); }
+  .panel { margin-top: 26px; flex: 1; min-height: 0; background: var(--soft); border: 1px solid var(--line);
+           border-radius: 10px; padding: 16px 20px; display: flex; flex-direction: column; }
+  .panel .q { font-size: 13px; color: var(--muted); line-height: 1.45; }
+  .panel .q b { color: var(--text); font-weight: 600; }
+  .answer { margin-top: 12px; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column;
+            justify-content: flex-end; font-size: 14px; line-height: 1.55; white-space: pre-wrap; color: var(--text);
+            -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 48px); }
+  .answer b { font-weight: 600; }
+  .caret { display: inline-block; width: 8px; height: 16px; background: var(--accent); vertical-align: -3px;
+           margin-left: 1px; }
+  footer { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); padding: 12px 2px 16px; }
+  #note.ok { color: var(--ok); font-weight: 600; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div>
-      <div class="kicker">Same model · same Mac · same prompt</div>
-      <div class="prompt" id="prompt"></div>
-    </div>
-    <div class="clock"><span class="kicker">Elapsed</span><b id="clock">0.0 s</b><div class="ff" id="ff"></div></div>
+    <h1>Same model, same Mac: <span>cpurun27 on the CPU against llama.cpp on the CPU and the GPU</span></h1>
+    <div class="clock"><small>elapsed</small><span id="clock">0.0 s</span></div>
   </header>
-  <div class="grid" id="grid"></div>
-  <footer id="foot"></footer>
+  <div class="spec"><span>Model<b id="model"></b></span><span>Machine<b id="machine"></b></span></div>
+  <div class="lanes" id="lanes"></div>
+  <div class="panel">
+    <div class="q"><b>Prompt</b> &nbsp;<span id="prompt"></span></div>
+    <div class="answer"><div id="answer"></div></div>
+  </div>
+  <footer><span id="foot"></span><span id="note"></span></footer>
 </div>
 <script>
-// window.RACE = {runs: [{name, label, ours, tokens, first_s, total_s, events: [[t, text], ...]}], foot}
-// window.render(t) draws the state t seconds after every engine received the prompt.
+// window.RACE = {prompt, runs: [{name, label, ours, tokens, first_s, total_s, decode_tok_s, events: [[t, text]]}], foot}
+// window.render(t, note) draws the state t seconds after every engine received the prompt.
 const R = window.RACE;
-document.getElementById("prompt").textContent = "“" + R.prompt + "”";
+document.getElementById("prompt").textContent = R.prompt;
 document.getElementById("foot").textContent = R.foot;
-const grid = document.getElementById("grid");
-const cards = R.runs.map(run => {
+document.getElementById("model").textContent = R.model;
+document.getElementById("machine").textContent = R.machine;
+const lanes = document.getElementById("lanes");
+const rows = R.runs.map(run => {
   const el = document.createElement("div");
-  el.className = "card" + (run.ours ? " ours" : "");
-  el.innerHTML = `<div class="top"><div><div class="name"></div><div class="sub"></div></div>
-    <div class="rate"><b>–</b><span>tok/s</span></div></div>
-    <div class="bar"><i></i></div><div class="status"><span class="st"></span><span class="tk"></span></div>
-    <div class="out"><div class="txt"></div></div>`;
-  el.querySelector(".name").textContent = run.name;
+  el.className = "lane" + (run.ours ? " ours" : "");
+  if (run.hw === "GPU" && !lanes.querySelector(".sep")) {
+    const sep = document.createElement("div");
+    sep.className = "sep"; sep.textContent = "GPU, for reference";
+    lanes.appendChild(sep);
+  }
+  el.innerHTML = `<div class="who"><b><i class="hw"></i><span class="nm"></span></b><span class="sub"></span></div>
+    <div class="track"><div class="fill"></div><div class="count"></div></div>
+    <div class="stat"><b>–</b><em>tok/s</em><div></div></div>`;
+  el.querySelector(".hw").className = "hw " + run.hw;
+  el.querySelector(".hw").textContent = run.hw;
+  el.querySelector(".nm").textContent = run.name;
   el.querySelector(".sub").textContent = run.label;
-  grid.appendChild(el);
+  lanes.appendChild(el);
   run.chars = run.events.reduce((n, e) => n + e[1].length, 0);
   return el;
 });
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 // light markdown for display: **bold** and "*   " bullets
 const md = s => esc(s).replace(/^\*\s+/gm, "• ").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
-window.render = (t, ff) => {
+const textAt = (run, t) => { let s = ""; for (const [et, d] of run.events) { if (et <= t) s += d; else break; } return s; };
+window.render = (t, note) => {
   document.getElementById("clock").textContent = t.toFixed(1) + " s";
-  const f = document.getElementById("ff"); f.textContent = ff || ""; f.classList.toggle("ok", (ff || "").startsWith("✓"));
+  const n = document.getElementById("note");
+  n.textContent = note || ""; n.classList.toggle("ok", (note || "").startsWith("✓"));
   R.runs.forEach((run, i) => {
-    const el = cards[i];
-    let text = "";
-    for (const [et, d] of run.events) { if (et <= t) text += d; else break; }
-    const done = t >= run.total_s;
+    const el = rows[i], text = textAt(run, t), done = t >= run.total_s;
     const toks = done ? run.tokens : Math.round(run.tokens * text.length / run.chars);
     const rate = done ? run.decode_tok_s : (t > run.first_s + 0.5 && toks > 1 ? (toks - 1) / (t - run.first_s) : null);
     el.classList.toggle("done", done);
-    el.querySelector(".rate b").textContent = rate ? rate.toFixed(1) : "–";
-    el.querySelector(".bar i").style.width = (100 * toks / run.tokens).toFixed(1) + "%";
-    el.querySelector(".st").innerHTML = '<span class="dot"></span>' +
-      (done ? `✓ done in ${run.total_s.toFixed(1)} s` : t < run.first_s ? "reading the prompt…" : "writing");
-    el.querySelector(".tk").textContent = `${toks} tokens`;
-    el.querySelector(".txt").innerHTML = md(text) + (done ? "" : '<span class="caret"></span>');
+    el.querySelector(".fill").style.width = (100 * toks / run.tokens).toFixed(2) + "%";
+    el.querySelector(".count").textContent = `${toks} / ${run.tokens} tokens`;
+    el.querySelector(".count").classList.toggle("over", toks / run.tokens > 0.8);
+    el.querySelector(".stat b").textContent = rate ? rate.toFixed(1) : "–";
+    el.querySelector(".stat div").textContent =
+      done ? `✓ done in ${run.total_s.toFixed(1)} s` : t < run.first_s ? "reading the prompt…" : "writing…";
   });
+  const ours = R.runs.find(r => r.ours);  // the answer as our engine wrote it (the others match it)
+  const done = t >= ours.total_s;
+  document.getElementById("answer").innerHTML = md(textAt(ours, t)) + (done ? "" : '<span class="caret"></span>');
 };
 window.render(0);
 </script>

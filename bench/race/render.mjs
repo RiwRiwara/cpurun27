@@ -10,21 +10,26 @@ import path from "node:path";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FPS = 12, HOLD = 4;
 const runs = process.argv.slice(2).map(f => JSON.parse(readFileSync(path.resolve(f), "utf8")));
-runs.forEach((r, i) => { r.ours = i === 0; });
+runs.forEach((r, i) => {
+  r.ours = i === 0;
+  r.hw = /GPU/.test(r.label) ? "GPU" : "CPU";
+  r.label = r.ours ? "this project · CPU only" : /GPU/.test(r.label) ? "PrismML fork · Metal GPU" : "PrismML fork · CPU only";
+});
 const race = {
   prompt: runs[0].prompt, runs,
-  foot: "Ternary Bonsai 2.5 27B, same GGUF file · Apple M6 · temperature 0 · " +
-        "each engine ran alone, replayed side by side in real time",
+  model: "Ternary Bonsai 2.5 27B · the same 5.9 GB GGUF file for all three",
+  machine: "Apple M6 · 24 GB · 12 CPU threads",
+  foot: "Temperature 0 · each engine ran alone, replayed together in real time",
 };
 const realEnd = runs[0].total_s + 2;
 const last = Math.max(...runs.map(r => r.total_s));
 const speed = last > realEnd ? Math.max(1, Math.ceil((last - realEnd) / 6)) : 1;
 const times = [];
 for (let t = 0; t <= Math.min(realEnd, last); t += 1 / FPS) times.push([t, ""]);
-for (let t = realEnd; t <= last; t += speed / FPS) times.push([t, `▶▶ ${speed}× fast-forward until the others finish`]);
+for (let t = realEnd; t <= last; t += speed / FPS) times.push([t, `▶▶ ${speed}× speed until the others finish`]);
 const text = r => r.events.map(e => e[1]).join("");
 const same = runs.every(r => text(r) === text(runs[0]));
-for (let i = 0; i < HOLD * FPS; i++) times.push([last + 0.001, same ? "✓ same answer from all three, word for word" : ""]);
+for (let i = 0; i < HOLD * FPS; i++) times.push([last + 0.001, same ? "✓ all three wrote the same answer, word for word" : ""]);
 
 const frames = path.join(here, "frames");
 rmSync(frames, { recursive: true, force: true });
@@ -39,7 +44,7 @@ for (let i = 0; i < times.length; i++) {
 }
 await browser.close();
 const out = path.join(here, "..", "..", "docs", "img", "race.gif");
-const vf = `fps=${FPS},scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];` +
+const vf = `fps=${FPS},scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160:stats_mode=full[p];` +
            `[b][p]paletteuse=dither=none:diff_mode=rectangle`;
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-framerate", String(FPS), "-i", path.join(frames, "f%05d.png"),
   "-vf", vf, "-loop", "0", out]);

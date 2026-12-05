@@ -15,8 +15,10 @@ STYLE = """<style>
 text{font-family:%s}
 .t{fill:#1f2328}.s{fill:#59636e}.g{stroke:#d1d9e0}.b{stroke:#818b98}
 .c1{fill:#257de0}.c2{fill:#f47230}.c3{fill:#00b894}.n{fill:#a8b1bb}
+.pCPU{fill:#ddf4ff}.tCPU{fill:#0969da}.pGPU{fill:#fff1e5}.tGPU{fill:#bc4c00}
 @media (prefers-color-scheme:dark){.t{fill:#f0f6fc}.s{fill:#9198a1}.g{stroke:#3d444d}.b{stroke:#656c76}
-.c1{fill:#338ced}.c2{fill:#e76624}.c3{fill:#00a888}.n{fill:#545d68}}
+.c1{fill:#338ced}.c2{fill:#e76624}.c3{fill:#00a888}.n{fill:#545d68}
+.pCPU{fill:#0c2d6b}.tCPU{fill:#79c0ff}.pGPU{fill:#3d1d00}.tGPU{fill:#ffa657}}
 </style>""" % FONT
 
 
@@ -73,15 +75,20 @@ def bar_table(title, subtitle, rows, cols, note, path):
         span = col_w - 76  # room for the value label at the tip
         body.append(f'<line class="b" x1="{x0:.1f}" x2="{x0:.1f}" y1="{top:.1f}" '
                     f'y2="{top + row_h * len(rows):.1f}" stroke-width="1"/>')
-        for i, (v, (_, _, cls)) in enumerate(zip(vals, rows)):
+        for i, (v, (_, _, cls, *_)) in enumerate(zip(vals, rows)):
             y = top + i * row_h + (row_h - bar_h) / 2
             L = span * v / vmax
             body.append(hbar(x0, y, L, bar_h, cls))
             body.append(text(x0 + L + 6, y + bar_h / 2 + 4.5, fmt(v), size=13, weight=600))
-    for i, (label, sub, cls) in enumerate(rows):
+    for i, (label, sub, cls, *hw) in enumerate(rows):
         y = top + i * row_h + row_h / 2
+        x = 18
         body.append(f'<rect class="{cls}" x="0" y="{y - 5:.1f}" width="10" height="10" rx="2"/>')
-        body.append(text(18, y - 2 if sub else y + 4.5, label, size=13, weight=600))
+        if hw:  # a CPU / GPU tag in front of the name
+            body.append(f'<rect class="p{hw[0]}" x="{x}" y="{y - 16:.1f}" width="34" height="16" rx="4"/>')
+            body.append(text(x + 17, y - 4, hw[0], f"t{hw[0]}", 10, "middle", 700))
+            x += 42
+        body.append(text(x, y - 2 if sub else y + 4.5, label, size=13, weight=600))
         if sub:
             body.append(text(18, y + 13, sub, "s", 11))
     H = top + row_h * len(rows) + 30
@@ -153,10 +160,11 @@ def main():
               os.path.join(OUT, "speed.svg"))
 
     cc, lc, lg = (load(f"bench/compare/{n}.json") for n in ("cpurun27-cpu", "llama.cpp-cpu", "llama.cpp-gpu"))
-    rows = [("cpurun27", "CPU only", "c1"), ("llama.cpp", "CPU only (PrismML fork)", "n"),
-            ("llama.cpp", "Metal GPU", "n")]
-    bar_table("Ternary Bonsai 27B, same model file, same Mac",
-              "2K-token prompt, 128 tokens generated. cpurun27 with MTP speculation (its default).",
+    rows = [("cpurun27", "this project · CPU only", "c1", "CPU"),
+            ("llama.cpp", "PrismML fork · CPU only", "n", "CPU"),
+            ("llama.cpp", "PrismML fork · Metal GPU", "n", "GPU")]
+    bar_table("Same model, same Mac: CPU against CPU, and the GPU for reference",
+              "Ternary Bonsai 2.5 27B, the same GGUF file for all three. 2K-token prompt, 128 tokens generated.",
               rows,
               [("Decode", [sp(m, 1, "decode_tok_s") for m in (cc, lc, lg)],
                 lambda v: f"{v:.1f} tok/s", "higher is better"),
