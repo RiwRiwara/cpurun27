@@ -1,0 +1,107 @@
+{
+ "machine": "Apple M6 Mac mini, 2 super + 4 performance + 6 efficiency cores, 24 GB, macOS 27.0",
+ "model": "Bonsai 2.5 27B (bonsai-2.5-27b-mtp.gguf), cpurun27 -m serve -j N, MTP on, temperature 0",
+ "method": "eval/compare.py --tasks speed --lengths 16,64: 520- and 1960-token prompts, 128 tokens generated",
+ "runs": [
+  {
+   "threads": 2,
+   "ram_mb": 7163,
+   "speed": [
+    {
+     "prompt_tokens": 520,
+     "ttft_s": 17.09,
+     "prefill_tok_s": 30.4,
+     "decode_tok_s": 7.26,
+     "generated": 128
+    },
+    {
+     "prompt_tokens": 1960,
+     "ttft_s": 64.48,
+     "prefill_tok_s": 30.4,
+     "decode_tok_s": 5.98,
+     "generated": 128
+    }
+   ]
+  },
+  {
+   "threads": 4,
+   "ram_mb": 7272,
+   "speed": [
+    {
+     "prompt_tokens": 520,
+     "ttft_s": 11.38,
+     "prefill_tok_s": 45.7,
+     "decode_tok_s": 10.29,
+     "generated": 128
+    },
+    {
+     "prompt_tokens": 1960,
+     "ttft_s": 43.06,
+     "prefill_tok_s": 45.5,
+     "decode_tok_s": 10.54,
+     "generated": 128
+    }
+   ]
+  },
+  {
+   "threads": 6,
+   "ram_mb": 7290,
+   "speed": [
+    {
+     "prompt_tokens": 520,
+     "ttft_s": 9.57,
+     "prefill_tok_s": 54.4,
+     "decode_tok_s": 14.11,
+     "generated": 128
+    },
+    {
+     "prompt_tokens": 1960,
+     "ttft_s": 40.58,
+     "prefill_tok_s": 48.3,
+     "decode_tok_s": 13.58,
+     "generated": 128
+    }
+   ]
+  },
+  {
+   "threads": 8,
+   "ram_mb": 7290,
+   "speed": [
+    {
+     "prompt_tokens": 520,
+     "ttft_s": 9.08,
+     "prefill_tok_s": 57.3,
+     "decode_tok_s": 15.48,
+     "generated": 128
+    },
+    {
+     "prompt_tokens": 1960,
+     "ttft_s": 37.3,
+     "prefill_tok_s": 52.5,
+     "decode_tok_s": 15.07,
+     "generated": 128
+    }
+   ]
+  },
+  {
+   "threads": 12,
+   "ram_mb": 7259,
+   "speed": [
+    {
+     "prompt_tokens": 520,
+     "ttft_s": 8.99,
+     "prefill_tok_s": 57.8,
+     "decode_tok_s": 18.04,
+     "generated": 128
+    },
+    {
+     "prompt_tokens": 1960,
+     "ttft_s": 34.82,
+     "prefill_tok_s": 56.3,
+     "decode_tok_s": 16.5,
+     "generated": 128
+    }
+   ]
+  }
+ ]
+}

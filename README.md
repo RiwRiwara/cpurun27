@@ -27,6 +27,40 @@ OpenAI-compatible server, a chat page, tool calls, thinking mode and a prompt ca
 
 <p align="center"><img src="docs/img/engine.svg" alt="Bonsai 27B decode speed, prompt processing and peak memory: cpurun27 on the CPU against llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU" width="820"></p>
 
+## Test machine
+
+Every number in this README comes from one machine:
+
+| | |
+|---|---|
+| Computer | Mac mini (Mac18,5) |
+| Chip | Apple M6 |
+| CPU cores | 12: 2 super, 4 performance, 6 efficiency |
+| CPU features used | NEON `sdot`, `i8mm` (prefill GEMM), SME2 (prefill GEMM on M4 and later) |
+| Memory | 24 GB unified memory; cpurun27 uses about 7.4 GB of it |
+| GPU | not used by cpurun27 (the GPU engines are shown for comparison only) |
+| OS | macOS 27.0 |
+| Model files | on an external SSD (affects the first load only, the weights then stay in the page cache) |
+| Threads | all 12 unless a test says otherwise |
+
+How speed changes with the number of CPU threads (macOS places the threads; it fills the faster
+cores first):
+
+<p align="center"><img src="docs/img/threads.svg" alt="Decode and prompt processing speed of Bonsai 27B against the number of CPU threads, cpurun27 against llama.cpp on the CPU, with the GPU engines as reference lines" width="820"></p>
+
+| CPU threads | 2 | 4 | 6 | 8 | 12 |
+|---|---|---|---|---|---|
+| cpurun27 decode (tok/s) | 7.3 | 10.3 | 14.1 | 15.5 | 18.0 |
+| cpurun27 prompt processing (tok/s) | 30 | 46 | 54 | 57 | 58 |
+| llama.cpp CPU decode (tok/s) | 2.0 | 3.3 | 4.2 | 4.9 | 5.8 |
+
+- With **2 threads** cpurun27 already decodes faster than llama.cpp with all 12.
+- With **6 threads** (about the fast cores) it decodes as fast as MLX on the GPU.
+- Decode keeps rising up to 12 threads: it is limited by compute, not by memory bandwidth, so a
+  chip with more cores should be faster still. Prompt processing levels off from about 8 threads.
+- ~500-token prompt, 128 tokens generated. Data: [bench/compare/cpurun27-threads.json](bench/compare/cpurun27-threads.json),
+  [llama.cpp sweep](bench/compare/llama.cpp-cpu-threads.md).
+
 ## Quick start
 
 ```bash

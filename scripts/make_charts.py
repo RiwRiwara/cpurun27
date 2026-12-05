@@ -132,6 +132,60 @@ def accuracy(models, path):
         f.write(svg(W, H, body, "Accuracy, same questions for all three"))
 
 
+def threads_chart(ours, llama, gpu_refs, path):
+    """Two panels, decode and prompt processing against the thread count: cpurun27 and llama.cpp on the CPU,
+    the GPU engines as dashed reference lines (decode only)."""
+    W, H, top, base = 820, 360, 96, 290
+    pw, gap, left = 350, 60, 40
+    xs = [2, 4, 6, 8, 10, 12]
+    body = [text(0, 20, "More cores, more speed: Bonsai 27B on the CPU", size=16, weight=600),
+            text(0, 42, "Apple M6: 2 super + 4 performance + 6 efficiency cores. ~500-token prompt.", "s", 13)]
+    lx = 0
+    for name, cls in (("cpurun27", "c1"), ("llama.cpp, CPU", "c2")):
+        body.append(f'<rect class="{cls}" x="{lx}" y="56" width="10" height="10" rx="2"/>')
+        body.append(text(lx + 16, 65, name, size=12))
+        lx += 16 + len(name) * 6.6 + 22
+    body.append(f'<line class="b" x1="{lx}" x2="{lx + 18}" y1="61" y2="61" stroke-width="1.5" stroke-dasharray="4 3"/>')
+    body.append(text(lx + 24, 65, "GPU engines, for reference", "s", 12))
+
+    def panel(x0, title, series, vmax, step, refs):
+        sx = lambda t: x0 + (t - 2) / 10 * pw
+        sy = lambda v: base - (base - top) * v / vmax
+        body.append(text(x0, top - 12, title, size=13, weight=600))
+        v = 0
+        while v <= vmax + 1e-9:
+            body.append(f'<line class="{"b" if v == 0 else "g"}" x1="{x0}" x2="{x0 + pw}" y1="{sy(v):.1f}" '
+                        f'y2="{sy(v):.1f}" stroke-width="1"/>')
+            body.append(text(x0 - 6, sy(v) + 4, f"{v:g}", "s", 11, "end"))
+            v += step
+        for t in xs:
+            body.append(text(sx(t), base + 18, str(t), "s", 11, "middle"))
+        body.append(text(x0 + pw / 2, base + 36, "CPU threads", "s", 11, "middle"))
+        for name, val in refs:
+            body.append(f'<line class="b" x1="{x0}" x2="{x0 + pw}" y1="{sy(val):.1f}" y2="{sy(val):.1f}" '
+                        f'stroke-width="1.5" stroke-dasharray="4 3"/>')
+            body.append(text(x0 + 4, sy(val) - 5, f"{name} {val:.1f}", "s", 11))
+        for pts, cls in series:
+            d = " ".join(f"{'M' if i == 0 else 'L'}{sx(t):.1f},{sy(v):.1f}" for i, (t, v) in enumerate(pts))
+            stroke = {"c1": "#257de0", "c2": "#f47230"}[cls]
+            body.append(f'<path d="{d}" fill="none" stroke="{stroke}" stroke-width="2.5"/>')
+            for t, v in pts:
+                body.append(f'<circle class="{cls}" cx="{sx(t):.1f}" cy="{sy(v):.1f}" r="3.5"/>')
+            t, v = pts[-1]
+            body.append(text(sx(t) - 6, sy(v) - 9, f"{v:.1f}" if v < 100 else f"{v:.0f}", size=12, anchor="end", weight=600))
+
+    ours_d = [(r["threads"], r["speed"][0]["decode_tok_s"]) for r in ours["runs"]]
+    ours_p = [(r["threads"], r["speed"][0]["prefill_tok_s"]) for r in ours["runs"]]
+    ll_d = list(zip(llama["threads"], llama["tg64"]))
+    ll_p = list(zip(llama["threads"], llama["pp512"]))
+    panel(left, "Decode (tok/s)", [(ll_d, "c2"), (ours_d, "c1")], 20, 5, gpu_refs)
+    panel(left + pw + gap, "Prompt processing (tok/s)", [(ll_p, "c2"), (ours_p, "c1")], 60, 15, [])
+    body.append(text(0, H - 6, "cpurun27: its server, MTP on. llama.cpp (PrismML fork): llama-bench, pp512 / tg64. "
+                     "Same model file. GPU lines: decode at the same prompt.", "s", 11))
+    with open(path, "w") as f:
+        f.write(svg(W, H, body, "Bonsai 27B speed against the number of CPU threads"))
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     b27, q9, b9 = (load(f"bench/eval/{n}.json") for n in
@@ -175,6 +229,10 @@ def main():
               "Peak memory over the speed test (prompts up to 8K), 16K context; for MLX the macOS footprint, "
               "which counts GPU buffers. Apple M6, 24 GB.",
               os.path.join(OUT, "engine.svg"))
+
+    gpu = [("llama.cpp, Metal GPU", sp(runs[2], 0, "decode_tok_s")), ("MLX, Metal GPU", sp(runs[3], 0, "decode_tok_s"))]
+    threads_chart(load("bench/compare/cpurun27-threads.json"), load("bench/compare/llama.cpp-cpu-threads.json"),
+                  gpu, os.path.join(OUT, "threads.svg"))
     print("wrote", ", ".join(sorted(os.listdir(OUT))))
 
 
