@@ -40,7 +40,6 @@ Every number in this README comes from one machine:
 | Memory | 24 GB unified memory; cpurun27 uses about 7.4 GB of it |
 | GPU | not used by cpurun27 (the GPU engines are shown for comparison only) |
 | OS | macOS 27.0 |
-| Model files | on an external SSD (affects the first load only, the weights then stay in the page cache) |
 | Threads | all 12 unless a test says otherwise |
 
 How speed changes with the number of CPU threads (macOS places the threads; it fills the faster
@@ -60,6 +59,14 @@ cores first):
   chip with more cores should be faster still. Prompt processing levels off from about 8 threads.
 - ~500-token prompt, 128 tokens generated. Data: [bench/compare/cpurun27-threads.json](bench/compare/cpurun27-threads.json),
   [llama.cpp sweep](bench/compare/llama.cpp-cpu-threads.md).
+
+The same prompt on the CPU only, at 2 to 12 threads, against llama.cpp with all 12:
+
+<p align="center"><img src="docs/img/race-threads.gif" alt="The same prompt answered on the CPU only by cpurun27 at 12, 6, 4 and 2 threads and by llama.cpp at 12 threads, replayed together" width="820"></p>
+<p align="center"><sub>Each run alone on the CPU, no GPU, replayed together in real time. All five write the same answer, word for word.<br>cpurun27 with 2 threads (31.8 s) finishes before llama.cpp with 12 (42.4 s).</sub></p>
+
+Speeds vary by up to about ±10% from one run to the next on the same machine (heat, background
+work), so treat small differences between the tables and the replays as noise.
 
 ## Quick start
 

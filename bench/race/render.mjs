@@ -1,6 +1,8 @@
 // Replay recorded runs side by side and write docs/img/race.gif.
 //   cd bench/race && npm i --no-save playwright && node render.mjs cpurun27.json llama-cpu.json llama-gpu.json mlx-gpu.json
 // Real time until our engine is done (+2 s), then fast-forward so the slowest finishes within ~6 s.
+// CPU-only thread race (docs/img/race-threads.gif), labels taken from the recordings:
+//   RACE=threads node render.mjs threads/cpurun27-j12.json threads/cpurun27-j6.json ... llama-cpu.json
 import { chromium } from "playwright";
 import { readFileSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -10,7 +12,13 @@ import path from "node:path";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FPS = 12, HOLD = 4;
 const runs = process.argv.slice(2).map(f => JSON.parse(readFileSync(path.resolve(f), "utf8")));
+const THREADS = process.env.RACE === "threads";
 runs.forEach((r, i) => {
+  if (THREADS) {  // every lane is on the CPU; the label says how many threads
+    r.ours = r.name === "cpurun27"; r.hw = "CPU";
+    r.label = (r.ours ? "this project · " : "PrismML fork · ") + r.label;
+    return;
+  }
   r.ours = i === 0;
   r.hw = /GPU/.test(r.label) ? "GPU" : "CPU";
   r.label = r.ours ? "this project · CPU only" : r.name === "MLX" ? "PrismML MLX pack · Metal GPU"
@@ -18,9 +26,12 @@ runs.forEach((r, i) => {
 });
 const race = {
   prompt: runs[0].prompt, runs,
-  model: "Ternary Bonsai 2.5 27B · the same weights for all: GGUF file, MLX pack for MLX",
-  machine: "Apple M6 · 24 GB · 12 CPU threads",
-  foot: "Temperature 0 · each engine ran alone, replayed together in real time",
+  title: THREADS ? "CPU only, cpurun27 at 2 to 12 threads against llama.cpp" : "",
+  model: THREADS ? "Ternary Bonsai 2.5 27B · the same GGUF file for every run"
+    : "Ternary Bonsai 2.5 27B · the same weights for all: GGUF file, MLX pack for MLX",
+  machine: THREADS ? "Apple M6 · 24 GB · CPU only, 2 to 12 threads" : "Apple M6 · 24 GB · 12 CPU threads",
+  foot: THREADS ? "Temperature 0 · each run alone on the CPU, no GPU · replayed together in real time"
+    : "Temperature 0 · each engine ran alone, replayed together in real time",
 };
 const realEnd = runs[0].total_s + 2;
 const last = Math.max(...runs.map(r => r.total_s));
@@ -44,7 +55,7 @@ for (let i = 0; i < times.length; i++) {
   await page.screenshot({ path: path.join(frames, `f${String(i).padStart(5, "0")}.png`) });
 }
 await browser.close();
-const out = path.join(here, "..", "..", "docs", "img", "race.gif");
+const out = path.join(here, "..", "..", "docs", "img", THREADS ? "race-threads.gif" : "race.gif");
 const vf = `fps=${FPS},scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160:stats_mode=full[p];` +
            `[b][p]paletteuse=dither=none:diff_mode=rectangle`;
 execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-framerate", String(FPS), "-i", path.join(frames, "f%05d.png"),

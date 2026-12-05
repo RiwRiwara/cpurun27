@@ -60,7 +60,7 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Same model, same Mac: <span>cpurun27 on the CPU against llama.cpp (CPU, GPU) and MLX (GPU)</span></h1>
+    <h1>Same model, same Mac: <span id="title">cpurun27 on the CPU against llama.cpp (CPU, GPU) and MLX (GPU)</span></h1>
     <div class="clock"><small>elapsed</small><span id="clock">0.0 s</span></div>
   </header>
   <div class="spec"><span>Model<b id="model"></b></span><span>Machine<b id="machine"></b></span></div>
@@ -77,6 +77,7 @@
 const R = window.RACE;
 document.getElementById("prompt").textContent = R.prompt;
 document.getElementById("foot").textContent = R.foot;
+if (R.title) document.getElementById("title").textContent = R.title;
 document.getElementById("model").textContent = R.model;
 document.getElementById("machine").textContent = R.machine;
 const lanes = document.getElementById("lanes");
