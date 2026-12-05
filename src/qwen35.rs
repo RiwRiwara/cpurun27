@@ -2574,6 +2574,17 @@ impl Qwen35 {
                     None => crate::tlmm::quantize127(xi, qt, st, sp),
                 }
             });
+            if sp == 1024 && crate::tlmm::sme::available() {
+                // SME2 outer products (M4 and later): same integer sums, ~1.5x the SMMLA GEMM
+                let xs = crate::tlmm::sme::XSme::pack(&q, &s, nt, cols, sp);
+                for (w, o) in ws.iter().zip(outs.iter_mut()) {
+                    if let Mat::Ternary { tl: Some(p), rows, .. } = w {
+                        crate::tlmm::sme::gemm(p, *rows, cols, &xs, nt, o);
+                    }
+                }
+                self.prof.0 += tm.elapsed().as_secs_f64();
+                return;
+            }
             let xp = crate::tlmm::XPairs::pack(&q, &s, nt, cols, sp);
             for (w, o) in ws.iter().zip(outs.iter_mut()) {
                 if let Mat::Ternary { tl: Some(p), rows, .. } = w {

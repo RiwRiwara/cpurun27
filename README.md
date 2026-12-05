@@ -97,9 +97,11 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
 - llama.cpp is PrismML's fork, which has the ternary kernels, run with `--cache-ram 0`. On the CPU it
   runs fastest with all 12 threads ([thread sweep](bench/compare/llama.cpp-cpu-threads.md): decode
   2.0 tok/s at 2 threads up to 5.8 at 12), which is what the chart uses.
-- No other engine runs this model on the CPU: MLX's CPU backend took 160 s for a first 3-token step
-  and then failed on a Metal timeout; upstream llama.cpp, Ollama and bitnet.cpp cannot read
-  PrismML's ternary format with its Hadamard rotation.
+- Not compared yet: stock llama.cpp (b11556 or newer) runs this model from PrismML's `Q2_0` file
+  (2 bits per weight, 7.7 GB), and ik_llama.cpp reads `PTQ1_0`; neither has been measured here.
+  PrismML benchmarks Apple GPUs with the `PQ2_0` file, which may be faster on Metal than the
+  `PTQ1_0` file used above. MLX's CPU backend took 160 s for a first 3-token step and then failed on
+  a Metal timeout.
 - **MLX** runs PrismML's [MLX pack](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit)
   of the same weights (the ternary values stored as 2-bit affine, 8.6 GB with an FP16 vision tower,
   which is dropped for these text-only runs) with its own loader and mlx-vlm, behind a small

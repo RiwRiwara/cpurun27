@@ -296,6 +296,263 @@ pub fn group_ref(g: &[u8], nb: usize, x: &XPairs, acc: &mut [f32]) {
     }
 }
 
+/// SME2 path (Apple M4 and later): the outer-product engine next to each CPU cluster. SMOPA multiplies
+/// 16 rows x 4 values of weights with 16 tokens x 4 values into a 16x16 int32 tile (1024
+/// multiply-adds per instruction, 32x SMMLA). The weights are still decoded on NEON, then one span
+/// (1024 values) of a 16-row group meets 64 tokens per pass in four ZA tiles. Same integer sums as the
+/// SMMLA path (span 1024 only); measured peak on the M6: 1.5 TMAC/s for one thread, 2.6 for the chip.
+pub mod sme {
+    use super::*;
+
+    pub const CH: usize = 64; // tokens per pass (four 16-token ZA tiles)
+    const KB: usize = QK / 4 * 64; // one decoded block: 32 k-steps x (16 rows x 4 values)
+
+    /// SME2 with a 512-bit streaming vector (16x16 int32 tiles), unless CPURUN_SME=0.
+    pub fn available() -> bool {
+        static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *FLAG.get_or_init(|| {
+            #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+            {
+                let on = |name: &str| {
+                    let c = std::ffi::CString::new(name).unwrap();
+                    let (mut v, mut n) = (0i32, std::mem::size_of::<i32>());
+                    // SAFETY: valid name, value buffer of n bytes
+                    let r = unsafe { libc::sysctlbyname(c.as_ptr(), &mut v as *mut i32 as *mut _, &mut n, std::ptr::null_mut(), 0) };
+                    r == 0 && v == 1
+                };
+                if std::env::var("CPURUN_SME").is_ok_and(|v| v == "0") || !on("hw.optional.arm.FEAT_SME2") || !super::available() {
+                    return false;
+                }
+                let svl: usize;
+                // SAFETY: SME is present; rdsvl only reads the streaming vector length
+                unsafe { std::arch::asm!(".arch_extension sme", "rdsvl {0}, #1", out(reg) svl, options(nomem, nostack)) };
+                svl == 64
+            }
+            #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
+            {
+                false
+            }
+        })
+    }
+
+    /// Activations for SMOPA: tokens in chunks of 64; per chunk and k-step (4 values) 256 bytes =
+    /// 4 values of each of the 64 tokens. Scales per span, token-contiguous.
+    pub struct XSme {
+        pub nch: usize,
+        pub kst: usize,
+        pub q: Vec<i8>,  // [nch][cols/4][64][4]
+        pub s: Vec<f32>, // [spans][nch*64]
+    }
+
+    impl XSme {
+        pub fn pack(q: &[i8], s: &[f32], nt: usize, cols: usize, span: usize) -> Self {
+            let (nch, kst, ns) = (nt.div_ceil(CH), cols / 4, cols / span);
+            let ntp = nch * CH;
+            let mut xq = vec![0i8; nch * kst * CH * 4];
+            xq.par_chunks_mut(kst * CH * 4).enumerate().for_each(|(c, d)| {
+                let d = d.as_mut_ptr() as *mut u32;
+                for u in 0..CH.min(nt - c * CH) {
+                    let src = q[(c * CH + u) * cols..][..cols].as_ptr() as *const u32;
+                    for j in 0..kst {
+                        // SAFETY: j < kst = cols/4 words of the token's row; (j*CH+u) < kst*CH words of d
+                        unsafe { *d.add(j * CH + u) = std::ptr::read_unaligned(src.add(j)) };
+                    }
+                }
+            });
+            let mut xs = vec![0f32; ns * ntp];
+            for t in 0..nt {
+                for si in 0..ns {
+                    xs[si * ntp + t] = s[t * ns + si];
+                }
+            }
+            XSme { nch, kst, q: xq, s: xs }
+        }
+    }
+
+    /// Scalar decode into the SMOPA layout: out[j][r][c] = value 4j+c of row r, times mrow[r].
+    pub fn decode_ref(blk: &[u8], mrow: &[i8; 16], out: &mut [i8]) {
+        let mut wp = vec![0i8; WP];
+        super::decode_ref(blk, mrow, &mut wp);
+        for r in 0..ROWS {
+            for k in 0..QK {
+                // decode_ref (SMMLA layout): wp[((r/2)*KS + k/8)*16 + 8*(r%2) + k%8]
+                out[(k / 4) * 64 + r * 4 + k % 4] = wp[((r / 2) * KS + k / 8) * 16 + 8 * (r % 2) + k % 8];
+            }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    mod imp {
+        use super::*;
+        use std::arch::aarch64::*;
+
+        /// NEON decode into the SMOPA layout (as decode_ref): columns as in neon::decode, then
+        /// byte/halfword zips of 4 columns give 16 rows x 4 values per k-step.
+        #[target_feature(enable = "neon")]
+        pub unsafe fn decode(blk: &[u8], mrow: &[i8; 16], out: &mut [i8]) {
+            debug_assert!(blk.len() >= BLOCK_BYTES && out.len() >= KB);
+            let tab = |k: usize| -> int8x16_t {
+                let a: [i8; 16] = std::array::from_fn(|c| if c < 14 { code_weights(c as u8)[k] as i8 } else { 0 });
+                vld1q_s8(a.as_ptr())
+            };
+            let tabs = [tab(0), tab(1), tab(2)];
+            let mv = vld1q_s8(mrow.as_ptr());
+            let p = blk.as_ptr();
+            let low = vdupq_n_u8(15);
+            let mut col = [vdupq_n_s8(0); QK];
+            for t in 0..43 {
+                let cv = vld1q_u8(p.add((t / 2) * 16));
+                let c = if t % 2 == 0 { vandq_u8(cv, low) } else { vshrq_n_u8::<4>(cv) };
+                let sv = vld1q_u8(p.add(SIGN_OFF + (t / 8) * 16));
+                let m = vreinterpretq_s8_u8(vtstq_u8(sv, vdupq_n_u8(1 << (t % 8))));
+                for k in 0..3 {
+                    if 3 * t + k < QK {
+                        let w = vqtbl1q_s8(tabs[k], c);
+                        col[3 * t + k] = vmulq_s8(vsubq_s8(veorq_s8(w, m), m), mv);
+                    }
+                }
+            }
+            let o = out.as_mut_ptr();
+            for j in 0..QK / 4 {
+                let (c0, c1, c2, c3) = (col[4 * j], col[4 * j + 1], col[4 * j + 2], col[4 * j + 3]);
+                let (a0, a1) = (vreinterpretq_s16_s8(vzip1q_s8(c0, c1)), vreinterpretq_s16_s8(vzip2q_s8(c0, c1)));
+                let (b0, b1) = (vreinterpretq_s16_s8(vzip1q_s8(c2, c3)), vreinterpretq_s16_s8(vzip2q_s8(c2, c3)));
+                let d = o.add(j * 64);
+                vst1q_s8(d, vreinterpretq_s8_s16(vzip1q_s16(a0, b0)));
+                vst1q_s8(d.add(16), vreinterpretq_s8_s16(vzip2q_s16(a0, b0)));
+                vst1q_s8(d.add(32), vreinterpretq_s8_s16(vzip1q_s16(a1, b1)));
+                vst1q_s8(d.add(48), vreinterpretq_s8_s16(vzip2q_s16(a1, b1)));
+            }
+        }
+
+        /// One span of one 16-row group against `nch` chunks of 64 tokens. w: 256 k-steps x 64 bytes;
+        /// x: chunk 0 at this span, `xstride` bytes between chunks; out: per chunk the 64 ZA rows
+        /// (16 int32 each): row 4i+t = weight row i, tokens 16t..16t+16 of the chunk.
+        #[inline(never)]
+        pub unsafe fn span(w: *const i8, x: *const i8, xstride: usize, nch: usize, out: *mut i32) {
+            // smstart/smstop zero all vector registers, so every one of them is clobbered
+            std::arch::asm!(
+                ".arch_extension sme2",
+                "smstart",
+                "ptrue p0.b",
+                "ptrue pn8.b",
+                "1:",
+                "zero {{za}}",
+                "mov x9, {w}",
+                "mov x10, {x}",
+                "mov x11, #128",
+                "2:",
+                "ld1b {{z0.b}}, p0/z, [x9]",
+                "ld1b {{z4.b-z7.b}}, pn8/z, [x10]",
+                "ld1b {{z1.b}}, p0/z, [x9, #1, mul vl]",
+                "add x12, x10, #256",
+                "ld1b {{z8.b-z11.b}}, pn8/z, [x12]",
+                "smopa za0.s, p0/m, p0/m, z0.b, z4.b",
+                "smopa za1.s, p0/m, p0/m, z0.b, z5.b",
+                "smopa za2.s, p0/m, p0/m, z0.b, z6.b",
+                "smopa za3.s, p0/m, p0/m, z0.b, z7.b",
+                "smopa za0.s, p0/m, p0/m, z1.b, z8.b",
+                "smopa za1.s, p0/m, p0/m, z1.b, z9.b",
+                "smopa za2.s, p0/m, p0/m, z1.b, z10.b",
+                "smopa za3.s, p0/m, p0/m, z1.b, z11.b",
+                "add x9, x9, #128",
+                "add x10, x10, #512",
+                "subs x11, x11, #1",
+                "b.ne 2b",
+                "mov w12, #0",
+                "3:",
+                "str za[w12, 0], [{o}]",
+                "add {o}, {o}, #64",
+                "add w12, w12, #1",
+                "cmp w12, #64",
+                "b.ne 3b",
+                "add {x}, {x}, {xs}",
+                "subs {n}, {n}, #1",
+                "b.ne 1b",
+                "smstop",
+                w = in(reg) w,
+                x = inout(reg) x => _,
+                xs = in(reg) xstride,
+                n = inout(reg) nch => _,
+                o = inout(reg) out => _,
+                out("x9") _, out("x10") _, out("x11") _, out("x12") _,
+                out("p0") _, out("p8") _,
+                out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
+                out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
+                out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
+                out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,
+                options(nostack),
+            );
+        }
+
+        /// One 16-row group against all tokens: acc[i * ntp + t], ntp = nch * 64.
+        #[target_feature(enable = "neon")]
+        pub unsafe fn group(g: &[u8], nb: usize, x: &XSme, acc: &mut [f32], wb: &mut [i8], zb: &mut [i32]) {
+            let ntp = x.nch * CH;
+            let bps = 1024 / QK;
+            let ns = nb / bps;
+            acc[..ROWS * ntp].fill(0.0);
+            let mut dv = [[0f32; 4]; 8];
+            let mut m = [[0i8; 16]; 8];
+            for si in 0..ns {
+                span_scales(g, si * bps, bps, &mut m, &mut dv);
+                for bb in 0..bps {
+                    let b = si * bps + bb;
+                    decode(&g[b * BLOCK_BYTES..(b + 1) * BLOCK_BYTES], &m[bb], &mut wb[bb * KB..(bb + 1) * KB]);
+                }
+                span(wb.as_ptr(), x.q.as_ptr().add(si * 256 * 256), x.kst * 256, x.nch, zb.as_mut_ptr());
+                let xs = x.s.as_ptr().add(si * ntp);
+                for i in 0..ROWS {
+                    let d = vdupq_n_f32(dv[i / 2][2 * (i % 2)]);
+                    let a = acc.as_mut_ptr().add(i * ntp);
+                    for c in 0..x.nch {
+                        for t in 0..4 {
+                            let z = zb.as_ptr().add((c * 64 + 4 * i + t) * 16);
+                            let tok = c * CH + 16 * t;
+                            for v in 0..4 {
+                                let pa = a.add(tok + 4 * v);
+                                let sc = vmulq_f32(d, vld1q_f32(xs.add(tok + 4 * v)));
+                                vst1q_f32(pa, vfmaq_f32(vld1q_f32(pa), vcvtq_f32_s32(vld1q_s32(z.add(4 * v))), sc));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// out[t * rows + r] = W x_t with the SME kernel (span must be 1024).
+    pub fn gemm(packed: &[u8], rows: usize, cols: usize, x: &XSme, nt: usize, out: &mut [f32]) {
+        let (nb, ng, ntp) = (cols / QK, rows / ROWS, x.nch * CH);
+        assert!(cols % 1024 == 0 && x.kst == cols / 4 && out.len() >= nt * rows);
+        let gb = nb * BLOCK_BYTES;
+        let op = OutPtr(out.as_mut_ptr());
+        let op = &op;
+        (0..ng).into_par_iter().for_each_init(
+            || (vec![0f32; ROWS * ntp], vec![0i8; 8 * KB], vec![0i32; x.nch * 1024]),
+            |(acc, wb, zb), g| {
+                #[cfg(target_arch = "aarch64")]
+                unsafe {
+                    imp::group(&packed[g * gb..(g + 1) * gb], nb, x, acc, wb, zb)
+                };
+                #[cfg(not(target_arch = "aarch64"))]
+                unreachable!("{:?}", (wb.len(), zb.len()));
+                for i in 0..ROWS {
+                    for t in 0..nt {
+                        // SAFETY: each (t, r) is written by exactly one group
+                        unsafe { *op.0.add(t * rows + g * ROWS + i) = acc[i * ntp + t] };
+                    }
+                }
+            },
+        );
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    pub fn decode_fast(blk: &[u8], mrow: &[i8; 16], out: &mut [i8]) {
+        unsafe { imp::decode(blk, mrow, out) }
+    }
+}
+
 struct OutPtr(*mut f32);
 unsafe impl Sync for OutPtr {}
 unsafe impl Send for OutPtr {}
@@ -461,6 +718,43 @@ mod tests {
         assert!((num / den).sqrt() < 0.03, "rel rms {}", (num / den).sqrt());
     }
 
+    #[test]
+    fn sme_decode_matches_ref() {
+        let (rows, cols) = (32, 2 * QK);
+        let (ptq, _) = rnd_ptq(rows, cols, 7);
+        let packed = repack(&ptq, rows, cols);
+        let mrow: [i8; 16] = std::array::from_fn(|r| 80 + 3 * r as i8);
+        for blk in packed.chunks_exact(BLOCK_BYTES) {
+            let (mut a, mut b) = (vec![0i8; QK * 16], vec![1i8; QK * 16]);
+            sme::decode_ref(blk, &mrow, &mut a);
+            #[cfg(target_arch = "aarch64")]
+            sme::decode_fast(blk, &mrow, &mut b);
+            #[cfg(not(target_arch = "aarch64"))]
+            sme::decode_ref(blk, &mrow, &mut b);
+            assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn sme_gemm_matches_smmla() {
+        if !sme::available() {
+            return;
+        }
+        let (rows, cols) = (48, 3072);
+        let (ptq, _) = rnd_ptq(rows, cols, 29);
+        let packed = repack(&ptq, rows, cols);
+        for nt in [1, 17, 64, 100, 130] {
+            let (q, s) = xs_for(nt, cols, 1024);
+            let mut want = vec![0f32; nt * rows];
+            gemm(&packed, rows, cols, &XPairs::pack(&q, &s, nt, cols, 1024), &mut want);
+            let mut got = vec![0f32; nt * rows];
+            sme::gemm(&packed, rows, cols, &sme::XSme::pack(&q, &s, nt, cols, 1024), nt, &mut got);
+            for i in 0..got.len() {
+                assert!((got[i] - want[i]).abs() <= 1e-5 * want[i].abs().max(1.0), "nt {nt} {i}: {} vs {}", got[i], want[i]);
+            }
+        }
+    }
+
     /// cargo test --release gemm_speed -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -485,6 +779,22 @@ mod tests {
             let e = t0.elapsed().as_secs_f64() / reps as f64;
             println!("smmla gemm (span {sp}) {rows}x{cols} nt={nt}: {:.1} ms = {:.2} ms/token, {:.0} GMAC/s", e * 1e3, e * 1e3 / nt as f64,
                 (rows * cols * nt) as f64 / e / 1e9);
+        }
+        if sme::available() {
+            for nt in [64, 128, 256] {
+                let (q, s) = xs_for(nt, cols, 1024);
+                let mut out = vec![0f32; nt * rows];
+                sme::gemm(&packed, rows, cols, &sme::XSme::pack(&q, &s, nt, cols, 1024), nt, &mut out);
+                let t0 = std::time::Instant::now();
+                let reps = 5;
+                for _ in 0..reps {
+                    let x = sme::XSme::pack(&q, &s, nt, cols, 1024);
+                    sme::gemm(&packed, rows, cols, &x, nt, &mut out);
+                }
+                let e = t0.elapsed().as_secs_f64() / reps as f64;
+                println!("sme gemm {rows}x{cols} nt={nt}: {:.1} ms = {:.2} ms/token, {:.0} GMAC/s", e * 1e3, e * 1e3 / nt as f64,
+                    (rows * cols * nt) as f64 / e / 1e9);
+            }
         }
         // TL kernel, 8 tokens per call (what prefill used before)
         let nt = 8;
