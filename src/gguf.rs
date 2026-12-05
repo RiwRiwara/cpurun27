@@ -50,6 +50,7 @@ pub const T_F32: u32 = 0;
 pub const T_F16: u32 = 1;
 pub const T_BF16: u32 = 30;
 pub const T_PTQ1_0: u32 = 143; // PrismML ternary, 128 values in 28 bytes
+pub const T_Q1_0: u32 = 41; // binary (1-bit Bonsai): 128 signs in 16 bytes + f16 scale
 pub const T_Q4_0: u32 = 2;
 pub const T_Q8_0: u32 = 8;
 pub const T_Q3_K: u32 = 11;
@@ -83,11 +84,11 @@ fn type_size(ty: u32, n: usize) -> Option<usize> {
     Some(match ty {
         T_F32 => n * 4,
         T_F16 | T_BF16 => n * 2,
-        T_PTQ1_0 => {
+        T_PTQ1_0 | T_Q1_0 => {
             if n % 128 != 0 {
                 return None;
             }
-            n / 128 * 28
+            n / 128 * if ty == T_PTQ1_0 { 28 } else { 18 }
         }
         T_Q4_0 | T_Q8_0 => {
             if n % 32 != 0 {

@@ -238,6 +238,8 @@ def main():
         ("cpurun27-bonsai2.5-27b", "Bonsai 2.5 27B", "cpurun27 · ternary · MTP on", "c1"),
         ("llamacpp-bonsai2.5-27b-q2", "Bonsai 2.5 27B", "stock llama.cpp · Q2_0 file", "c2"),
         ("iklcpp-bonsai2.5-27b", "Bonsai 2.5 27B", "ik_llama.cpp · same file", "c2"),
+        ("cpurun27-bonsai27b-1bit", "Bonsai 27B 1-bit", "cpurun27 · binary", "c1"),
+        ("llamacpp-bonsai27b-1bit", "Bonsai 27B 1-bit", "stock llama.cpp · same file", "c2"),
         ("cpurun27-bonsai2-9b", "Bonsai 2 9B", "cpurun27 · ternary", "c1"),
         ("cpurun27-bonsai2-4b", "Bonsai 2 4B", "cpurun27 · ternary", "c1"),
         ("cpurun27-bonsai2-2b", "Bonsai 2 2B", "cpurun27 · ternary", "c1"),

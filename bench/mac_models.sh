@@ -25,6 +25,8 @@ cpurun27-bonsai2-9b        cpurun   Ternary-Bonsai-2-9B-PTQ1_0.gguf
 cpurun27-bonsai2-4b        cpurun   Ternary-Bonsai-2-4B-PTQ1_0.gguf
 cpurun27-bonsai2-2b        cpurun   Ternary-Bonsai-2-2B-PTQ1_0.gguf
 llamacpp-bonsai2.5-27b-q2  upstream Ternary-Bonsai-2.5-27B-Q2_0.gguf
+cpurun27-bonsai27b-1bit    cpurun   Bonsai-27B-Q1_0.gguf
+llamacpp-bonsai27b-1bit    upstream Bonsai-27B-Q1_0.gguf
 iklcpp-bonsai2.5-27b       ik       bonsai-2.5-27b-mtp.gguf
 qwen3.5-9b                 upstream Qwen3.5-9B-Q4_K_M.gguf
 qwen3.5-4b                 upstream Qwen3.5-4B-Q4_K_M.gguf

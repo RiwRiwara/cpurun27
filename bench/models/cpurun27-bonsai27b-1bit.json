@@ -1,0 +1,29 @@
+{
+ "name": "cpurun27-bonsai27b-1bit",
+ "url": "http://127.0.0.1:8110/v1",
+ "model": "Bonsai-27B-Q1_0",
+ "date": "2026-12-06 01:01",
+ "speed": [
+  {
+   "prompt_tokens": 520,
+   "ttft_s": 7.37,
+   "prefill_tok_s": 70.5,
+   "decode_tok_s": 15.4,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1960,
+   "ttft_s": 29.57,
+   "prefill_tok_s": 66.3,
+   "decode_tok_s": 15.79,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 6431,
+ "engine": "cpurun",
+ "file": "Bonsai-27B-Q1_0.gguf",
+ "file_gb": 3.8,
+ "cpu_s": 576,
+ "wall_s": 54,
+ "avg_cores": 10.7
+}

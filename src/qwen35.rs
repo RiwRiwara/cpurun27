@@ -6,7 +6,7 @@
 //! Reference: PrismML llama.cpp fork e3de715 (src/models/qwen35.cpp, ggml-cpu gated_delta_net,
 //! ggml-quants dequantize_row_ptq1_0, llama-model hadamard setup). Single sequence, CPU.
 
-use crate::gguf::{f16_to_f32, Gguf, T_BF16, T_F32, T_PTQ1_0};
+use crate::gguf::{f16_to_f32, Gguf, T_BF16, T_F32, T_PTQ1_0, T_Q1_0};
 use crate::kernels::{dot, rmsnorm, softmax};
 use crate::quant::{Act, Linear, QBuf, WFmt, GS};
 use std::borrow::Cow;
@@ -92,6 +92,20 @@ pub fn ptq1_decode(b: &[u8], out: &mut [i8; QK]) -> f32 {
         }
     }
     f16_to_f32(u16::from_le_bytes([b[26], b[27]]))
+}
+
+/// Q1_0 (1-bit Bonsai: per 128 values an f16 scale d, then one bit each, 1 = +d, 0 = -d; ggml-quants.c
+/// dequantize_row_q1_0) rewritten as PTQ1_0 blocks with trits +-1 and the same f16 scale, so the ternary
+/// kernels run binary weights unchanged. Used only to build the TL cache.
+pub fn q1_to_ptq1(q1: &[u8]) -> Vec<u8> {
+    const Q1_BLK: usize = 18;
+    let mut out = vec![0u8; q1.len() / Q1_BLK * BLK];
+    for (src, dst) in q1.chunks_exact(Q1_BLK).zip(out.chunks_exact_mut(BLK)) {
+        let t: [i8; QK] = std::array::from_fn(|j| if (src[2 + j / 8] >> (j % 8)) & 1 == 1 { 1 } else { -1 });
+        dst.copy_from_slice(&ptq1_encode(&t, 1.0));
+        dst[26..28].copy_from_slice(&src[0..2]); // the scale, bit for bit
+    }
+    out
 }
 
 /// Encoder from ggml-quants.c quantize_row_ptq1_0_ref (trits given directly).
@@ -1288,7 +1302,7 @@ fn tl_cache(path: &std::path::Path, g: &Gguf) -> std::io::Result<HashMap<String,
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let key = format!("tl v1 rows{} blk{} | {}@{}", crate::tl::ROWS, crate::tl::BLOCK_BYTES, meta.len(), mtime);
     let tied = !g.tensors.contains_key("output.weight"); // version 2: the token embedding is also the output matrix
-    let mut names: Vec<&String> = g.tensors.iter().filter(|(n, t)| t.ty == T_PTQ1_0 && (tied || n.as_str() != "token_embd.weight")).map(|(n, _)| n).collect();
+    let mut names: Vec<&String> = g.tensors.iter().filter(|(n, t)| (t.ty == T_PTQ1_0 || t.ty == T_Q1_0) && (tied || n.as_str() != "token_embd.weight")).map(|(n, _)| n).collect();
     names.sort();
     let cpath = std::path::PathBuf::from(format!("{}.tl", path.display()));
     let open_map = |p: &std::path::Path| -> std::io::Result<Option<HashMap<String, &'static [u8]>>> {
@@ -1362,7 +1376,11 @@ fn tl_cache(path: &std::path::Path, g: &Gguf) -> std::io::Result<HashMap<String,
     let mut pos = hdr.len();
     for (i, n) in names.iter().enumerate() {
         let (data, ti) = g.data(n)?;
-        let packed = crate::tl::repack(data, ti.rows(), ti.cols());
+        let packed = if ti.ty == T_Q1_0 {
+            crate::tl::repack(&q1_to_ptq1(data), ti.rows(), ti.cols())
+        } else {
+            crate::tl::repack(data, ti.rows(), ti.cols())
+        };
         debug_assert_eq!(packed.len(), sizes[i]);
         f.write_all(&vec![0u8; offs[i] - pos])?;
         f.write_all(&packed)?;
@@ -1571,7 +1589,8 @@ pub struct Qwen35 {
     pub gguf: Gguf,
     rots: Vec<Rot>,
     emb: &'static [u8],
-    emb_rot: usize,
+    emb_q1: bool,
+    emb_rot: Option<usize>,
     layers: Vec<Layer>,
     out_norm: Vec<f32>,
     out: Mat,
@@ -1845,6 +1864,11 @@ impl Qwen35 {
                     };
                     Ok(Mat::Ternary { data, rows, cols, rot, tl: tl_map.get(name).copied() })
                 }
+                // binary weights live only in the TL cache (as +-1 trits): no raw fallback path
+                T_Q1_0 => match tl_map.get(name).copied() {
+                    Some(tl) => Ok(Mat::Ternary { data: &[], rows, cols, rot: None, tl: Some(tl) }),
+                    None => Err(ioerr(format!("{name}: Q1_0 weights need the TL kernel (unset CPURUN_TL=0)"))),
+                },
                 T_F32 | T_BF16 => Ok(Mat::F32 { w: g.f32(name)?, rows, cols }),
                 ty => Err(ioerr(format!("{name}: type {ty} not supported as a matrix"))),
             }
@@ -1892,18 +1916,19 @@ impl Qwen35 {
         let out = if tied { None } else { Some(mat("output.weight")?) };
         let out_norm = g.f32("output_norm.weight")?;
         let (emb, et) = g.data("token_embd.weight")?;
-        if et.ty != T_PTQ1_0 {
-            return Err(ioerr("token_embd.weight: only PTQ1_0 supported".into()));
+        let emb_q1 = et.ty == T_Q1_0;
+        if et.ty != T_PTQ1_0 && et.ty != T_Q1_0 {
+            return Err(ioerr("token_embd.weight: only PTQ1_0 or Q1_0 supported".into()));
         }
         let inv: Vec<String> = hk("inverse_weight_names").and_then(|v| v.as_arr()).unwrap_or(&[]).iter().filter_map(|v| v.as_s().map(str::to_string)).collect();
         if !inv.iter().any(|s| s == "token_embd.weight") && block > 0 {
             return Err(ioerr("expected token_embd.weight in prism.hadamard.inverse_weight_names".into()));
         }
         drop(mat);
-        let emb_rot = rot_for(cfg.dim, false)?;
+        let emb_rot = if block > 0 { Some(rot_for(cfg.dim, false)?) } else { None };
         let out = match out {
             Some(m) => m,
-            None => Mat::Ternary { data: emb, rows: et.rows(), cols: et.cols(), rot: Some(emb_rot), tl: tl_map.get("token_embd.weight").copied() },
+            None => Mat::Ternary { data: emb, rows: et.rows(), cols: et.cols(), rot: emb_rot, tl: tl_map.get("token_embd.weight").copied() },
         };
 
         let kv_dim = cfg.n_kv_heads * cfg.head_dim;
@@ -1929,6 +1954,7 @@ impl Qwen35 {
             gguf: g,
             rots,
             emb,
+            emb_q1,
             emb_rot,
             layers,
             out_norm,
@@ -2524,19 +2550,33 @@ impl Qwen35 {
     /// Embedding: decode the latent row, then h = s ⊙ (H z).
     fn embed(&self, token: usize, x: &mut [f32]) {
         let dim = self.cfg.dim;
-        let rb = dim / QK * BLK;
-        let row = &self.emb[token * rb..(token + 1) * rb];
-        let mut t = [0i8; QK];
-        for (bi, b) in row.chunks_exact(BLK).enumerate() {
-            let d = ptq1_decode(b, &mut t);
-            for j in 0..QK {
-                x[bi * QK + j] = t[j] as f32 * d;
+        if self.emb_q1 {
+            // Q1_0 row: per 128 values an f16 scale, then one bit each (1 = +d, 0 = -d)
+            let rb = dim / QK * 18;
+            let row = &self.emb[token * rb..(token + 1) * rb];
+            for (bi, b) in row.chunks_exact(18).enumerate() {
+                let d = f16_to_f32(u16::from_le_bytes([b[0], b[1]]));
+                for j in 0..QK {
+                    x[bi * QK + j] = if (b[2 + j / 8] >> (j % 8)) & 1 == 1 { d } else { -d };
+                }
+            }
+        } else {
+            let rb = dim / QK * BLK;
+            let row = &self.emb[token * rb..(token + 1) * rb];
+            let mut t = [0i8; QK];
+            for (bi, b) in row.chunks_exact(BLK).enumerate() {
+                let d = ptq1_decode(b, &mut t);
+                for j in 0..QK {
+                    x[bi * QK + j] = t[j] as f32 * d;
+                }
             }
         }
-        let r = &self.rots[self.emb_rot];
-        fwht_blocks(x, r.block);
-        for (v, s) in x.iter_mut().zip(&r.signs) {
-            *v *= s;
+        if let Some(r) = self.emb_rot {
+            let r = &self.rots[r];
+            fwht_blocks(x, r.block);
+            for (v, s) in x.iter_mut().zip(&r.signs) {
+                *v *= s;
+            }
         }
     }
 
