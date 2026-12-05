@@ -1,0 +1,46 @@
+<|im_start|>user
+I have a job interview tomorrow for a junior data analyst role. What should I prepare?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+Good luck! Focus on three things. First, be ready to talk about one project in detail: the question, the data, what you did and what you found. Second, refresh SQL basics such as joins, GROUP BY and window functions, because many interviews include a short exercise. Third, prepare two or three questions for them, for example how the team decides which analyses matter most. Get a good night's sleep and arrive ten minutes early.<|im_end|>
+
+----8<----
+<|im_start|>user
+แมวของฉันไม่ค่อยกินข้าวมาสองวันแล้ว ควรทำอย่างไรดี<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+ถ้าแมวไม่ค่อยกินอาหารติดต่อกันสองวัน ควรพาไปพบสัตวแพทย์โดยเร็ว เพราะแมวที่อดอาหารนานอาจเกิดภาวะไขมันพอกตับได้ ระหว่างนี้ลองสังเกตว่ามีอาการอื่นร่วมด้วยหรือไม่ เช่น อาเจียน ท้องเสีย ซึม หรือดื่มน้ำน้อยลง และลองเปลี่ยนเป็นอาหารเปียกที่มีกลิ่นหอม อุ่นให้พอดีอุณหภูมิห้อง เพื่อกระตุ้นความอยากอาหาร<|im_end|>
+
+----8<----
+The octopus has three hearts and blue blood. Two of the hearts pump blood through the gills, while the third sends it to the rest of the body. Its blood uses a copper-based molecule called hemocyanin, which carries oxygen better than hemoglobin in cold water with little oxygen. Octopuses are also known for their intelligence: they can open jars, escape from tanks and recognise individual people.
+----8<----
+import sqlite3
+
+
+def top_customers(db_path: str, limit: int = 5) -> list[tuple[str, float]]:
+    """Return the customers with the highest total order value."""
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT c.name, SUM(o.amount) AS total FROM customers c "
+            "JOIN orders o ON o.customer_id = c.id GROUP BY c.id ORDER BY total DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [(name, float(total)) for name, total in rows]
+
+----8<----
+ประเทศไทยมีฤดูกาลหลักสามฤดู คือ ฤดูร้อน ฤดูฝน และฤดูหนาว ฤดูร้อนเริ่มประมาณเดือนมีนาคมถึงพฤษภาคม อากาศร้อนและอบอ้าว ฤดูฝนอยู่ในช่วงมิถุนายนถึงตุลาคม มีฝนตกเกือบทุกวันโดยเฉพาะช่วงบ่าย ส่วนฤดูหนาวในช่วงพฤศจิกายนถึงกุมภาพันธ์ อากาศเย็นสบาย โดยเฉพาะทางภาคเหนือที่อุณหภูมิอาจลดลงต่ำกว่าสิบองศาเซลเซียส
+----8<----
+<|im_start|>user
+A train leaves at 9:40 and the trip takes 2 hours 35 minutes. If it is 12 minutes late, when does it arrive?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+9:40 plus 2 hours is 11:40. Adding 35 minutes gives 12:15. With a 12-minute delay the train arrives at 12:27.<|im_end|>

@@ -1,0 +1,39 @@
+cpurun27
+Copyright 2026 The cpurun27 authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project contains code ported from, or written to match, the following projects. Their licenses
+apply to those parts:
+
+- llama2.c (https://github.com/karpathy/llama2.c), MIT License, Copyright (c) 2023 Andrej Karpathy.
+  The Llama forward pass, checkpoint loader, BPE tokenizer and sampler in src/model.rs,
+  src/tokenizer.rs, src/sampler.rs and src/kernels.rs started as a Rust port of run.c.
+
+- llama.cpp / ggml (https://github.com/ggml-org/llama.cpp), MIT License, Copyright (c) 2023-2026
+  The ggml authors, and PrismML's fork (https://github.com/PrismML-Eng/llama.cpp).
+  The GGUF tensor formats (Q4_0, Q8_0, Q4_K, Q6_K, PTQ1_0) in src/gguf.rs and src/qwen35.rs and the
+  Qwen3.5 hybrid layers in src/qwen35.rs follow their reference implementations;
+  tools/llama_ref.cpp and tools/llama_tok.cpp link against llama.cpp.
+
+MIT License (applies to the parts named above):
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+  associated documentation files (the "Software"), to deal in the Software without restriction,
+  including without limitation the rights to use, copy, modify, merge, publish, distribute,
+  sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or
+  substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+  NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+  OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Ideas (no code) from BitNet.cpp / T-MAC (table-lookup kernels for low-bit weights) and openset-llm
+(27B ternary on 8 GB CPUs).
+
+Models are not included. Ternary Bonsai (PrismML) is released under Apache-2.0 on Hugging Face.

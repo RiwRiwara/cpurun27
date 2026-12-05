@@ -1,0 +1,84 @@
+<|im_start|>user
+Can you explain how a hash map works and when I should use one instead of a list?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+A hash map stores key-value pairs. When you insert a key, a hash function turns it into a number, and that number picks a bucket in an internal array. Looking a key up repeats the same steps, so on average it takes constant time, no matter how many items are stored.
+
+Use a hash map when you need to find items by a key (a user id, a word, a file name). Use a list when order matters, when you mostly walk through every item, or when the keys are just positions 0, 1, 2, ...<|im_end|>
+
+----8<----
+<|im_start|>system
+You are a helpful assistant.<|im_end|>
+<|im_start|>user
+ช่วยสรุปข้อดีของการออกกำลังกายตอนเช้าให้หน่อย<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+การออกกำลังกายตอนเช้ามีข้อดีหลายอย่าง:
+1. ช่วยให้ร่างกายตื่นตัวและมีสมาธิตลอดวัน
+2. ทำให้นอนหลับได้ดีขึ้นในตอนกลางคืน
+3. สร้างนิสัยที่สม่ำเสมอ เพราะมีเรื่องอื่นมาแทรกน้อยกว่าตอนเย็น
+4. ช่วยควบคุมความอยากอาหารในระหว่างวัน
+เริ่มจากเดินเร็วหรือยืดเหยียด 15-20 นาทีก่อนก็ได้ แล้วค่อยเพิ่มความหนักขึ้นทีละน้อย<|im_end|>
+
+----8<----
+fn fibonacci(n: u64) -> u64 {
+    let (mut a, mut b) = (0u64, 1u64);
+    for _ in 0..n {
+        let next = a + b;
+        a = b;
+        b = next;
+    }
+    a
+}
+
+#[test]
+fn small_values() {
+    assert_eq!(fibonacci(0), 0);
+    assert_eq!(fibonacci(10), 55);
+}
+
+def read_config(path):
+    import json
+    with open(path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    return {k: v for k, v in cfg.items() if not k.startswith("_")}
+
+----8<----
+The Industrial Revolution began in Britain in the late eighteenth century. Steam engines, first used to pump water out of mines, were soon driving looms, mills and locomotives. Cities grew quickly as people moved from farms to factories, and working conditions were often harsh: long hours, child labour and crowded housing. Over the next century, railways, telegraphs and later electricity changed how goods, people and news travelled, and the pattern spread to Europe, North America and Japan.
+----8<----
+กรุงเทพมหานครเป็นเมืองหลวงของประเทศไทย ตั้งอยู่ริมแม่น้ำเจ้าพระยา มีประชากรมากกว่าสิบล้านคนเมื่อรวมปริมณฑล เมืองนี้เป็นศูนย์กลางทางเศรษฐกิจ การศึกษา และการคมนาคมของประเทศ นักท่องเที่ยวนิยมไปวัดพระแก้ว พระบรมมหาราชวัง และตลาดนัดจตุจักร ส่วนอาหารริมทางอย่างผัดไทย ส้มตำ และข้าวมันไก่ก็มีชื่อเสียงไปทั่วโลก
+----8<----
+<|im_start|>user
+What is 17% of 2,450, and how do I compute it quickly in my head?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+17% of 2,450 is 416.5.
+
+Quick way: 10% is 245, 5% is 122.5, and 2% is 49. Add them: 245 + 122.5 + 49 = 416.5.<|im_end|>
+<|im_start|>user
+And 3.5% of 80?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+2.8. (1% of 80 is 0.8, so 3.5% is 3.5 × 0.8 = 2.8.)<|im_end|>
+
+----8<----
+Photosynthesis takes place in the chloroplasts of plant cells. Light energy splits water molecules, releasing oxygen, and the energy is stored in ATP and NADPH. In the Calvin cycle, these molecules are used to fix carbon dioxide into sugars. The overall equation is 6 CO2 + 6 H2O + light -> C6H12O6 + 6 O2. Factors such as light intensity, temperature and CO2 concentration limit the rate of the reaction.
+----8<----
+Meeting notes - Q3 planning
+- Attendees: Ana, Ben, Chai, Dee
+- Launch date moved to 14 October because the payment provider needs two more weeks.
+- Budget: 1.2M THB approved; marketing gets 35%, infrastructure 40%, the rest is reserve.
+- Action items: Ben to update the roadmap by Friday; Chai to draft the FAQ in English and Thai; Dee to check the load test results (target: 500 requests/s, p95 < 200 ms).
+- Next meeting: Tuesday 10:00.

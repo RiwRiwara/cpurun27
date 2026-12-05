@@ -1,0 +1,12 @@
+# Continue (VS Code / JetBrains): copy into ~/.continue/config.yaml (or merge the models entry).
+# Start the server first: bash scripts/chat27.sh
+name: cpurun27
+version: 0.0.1
+schema: v1
+models:
+  - name: Bonsai 27B (cpurun27, local)
+    provider: openai
+    model: bonsai-27b
+    apiBase: http://127.0.0.1:8080/v1
+    apiKey: none
+    roles: [chat, edit]   # not autocomplete: ~13 tok/s is too slow for tab completion
