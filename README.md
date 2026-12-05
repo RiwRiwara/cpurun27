@@ -13,18 +13,19 @@ cpurun27 is a small inference engine in Rust for
 build of Qwen3.8-27B (weights in {−1, 0, +1}, 1.76 bits per weight, 5.9 GB). It comes with an
 OpenAI-compatible server, a chat page, tool calls, thinking mode and a prompt cache on disk.
 
-<p align="center"><img src="docs/img/race.gif" alt="The same prompt answered by cpurun27 on the CPU, llama.cpp on the CPU and llama.cpp on the Metal GPU, replayed together" width="820"></p>
-<p align="center"><sub>Each engine ran alone on the same Mac with the same model file; the recordings are replayed together in real time.<br>On this prompt cpurun27 on the CPU finishes together with llama.cpp on the GPU, and all three write the same answer, word for word.</sub></p>
+<p align="center"><img src="docs/img/race.gif" alt="The same prompt answered by cpurun27 on the CPU, llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU, replayed together" width="820"></p>
+<p align="center"><sub>Each engine ran alone on the same Mac with the same weights; the recordings are replayed together in real time.<br>On this prompt cpurun27 on the CPU finishes together with llama.cpp and MLX on the GPU, and all four write the same answer, word for word.</sub></p>
 
 - **~2.6x faster than llama.cpp on the CPU** with the same model file (13.9 vs 5.3 tok/s), in less
   memory (7.2 vs 8.0 GB).
-- **80% of llama.cpp on the Metal GPU** without using the GPU (13.9 vs 17.4 tok/s). Prompt processing
-  is where the GPU stays far ahead.
+- **Close to the GPU engines** without using the GPU: 95% of MLX (13.9 vs 14.6 tok/s) and 80% of
+  llama.cpp on the Metal GPU (17.4 tok/s), in less memory than both. Prompt processing is where the
+  GPU stays far ahead (46 vs 220–290 tok/s).
 - **Same answers as llama.cpp:** next-token distributions match (KL 0.0007–0.0009, top-1 agreement
   99.6–100%).
 - **Sized for 8 GB Macs:** 7.2–7.5 GB peak with a 16K context. Not yet tried on an 8 GB machine.
 
-<p align="center"><img src="docs/img/engine.svg" alt="Bonsai 27B decode speed and peak RAM: cpurun27 on the CPU against llama.cpp on the CPU and on the Metal GPU" width="820"></p>
+<p align="center"><img src="docs/img/engine.svg" alt="Bonsai 27B decode speed, prompt processing and peak memory: cpurun27 on the CPU against llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU" width="820"></p>
 
 ## Quick start
 
@@ -94,6 +95,13 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
   mapped file, so its RSS is what it needs.
 - GSM8K answers may use up to 1024 tokens: Bonsai 27B writes long step-by-step answers (~300 tokens).
 - llama.cpp is PrismML's fork, which has the ternary kernels, run with `--cache-ram 0`.
+- **MLX** runs PrismML's [MLX pack](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit)
+  of the same weights (the ternary values stored as 2-bit affine, 8.6 GB with an FP16 vision tower,
+  which is dropped for these text-only runs) with its own loader and mlx-vlm, behind a small
+  OpenAI-compatible wrapper ([bench/mlx](bench/mlx/server.py)), prompts in 512-token chunks.
+  Its weights live in GPU buffers, which RSS does not count, so its memory is the macOS footprint.
+  On a smaller question set (30–60 per task) it scored GSM8K 97%, MMLU 78%, tool calls 21/24 and
+  Thai O-NET 48% (vs 72% for the GGUF engines on 25 questions; not investigated).
 - Reproduce: `bash bench/mac_eval.sh` and `bash bench/mac_compare.sh`, then
   `python3 scripts/make_charts.py` redraws the charts from `bench/eval/` and `bench/compare/`.
 
@@ -169,7 +177,7 @@ The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwe
 | `bench/mac_27b.sh` | tokenizer and KL against llama.cpp, generation, server tests (needs `scripts/get_llama_prism.sh`) |
 | `bench/mac_spec_server.sh` | speculation on vs off: identical replies, speedup |
 | `bench/mac_long_decode.sh` | decode speed at a 12K-token context |
-| `bench/mac_compare.sh` | same model against llama.cpp on the CPU and the GPU (chart at the top) |
+| `bench/mac_compare.sh` | same model against llama.cpp on the CPU and the GPU (chart at the top); `ONLY=mlx` for MLX after `bench/mlx/setup.sh` |
 | `bench/race/` | the side-by-side recording at the top: `record.py` per engine, then `render.mjs` |
 | `bench/mac_eval.sh` | the three setups in [Results](#results) |
 
@@ -177,7 +185,7 @@ The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwe
 
 - Apple Silicon only (NEON + i8mm). Other CPUs would need their own kernels.
 - One request at a time.
-- Prompt processing on the CPU is ~4–5x slower than llama.cpp on the GPU: a 12K-token prompt takes ~5
+- Prompt processing on the CPU is ~5–6x slower than llama.cpp or MLX on the GPU: a 12K-token prompt takes ~5
   minutes the first time. The prompt cache makes repeats fast.
 - Speculation helps most on predictable text (code, reasoning) and little on free-form Thai.
 

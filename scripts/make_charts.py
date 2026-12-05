@@ -159,18 +159,21 @@ def main():
               "(RSS shows 10.2 GB).",
               os.path.join(OUT, "speed.svg"))
 
-    cc, lc, lg = (load(f"bench/compare/{n}.json") for n in ("cpurun27-cpu", "llama.cpp-cpu", "llama.cpp-gpu"))
+    names = ("cpurun27-cpu", "llama.cpp-cpu", "llama.cpp-gpu", "mlx-gpu")
+    runs = [load(f"bench/compare/{n}.json") for n in names]
     rows = [("cpurun27", "this project · CPU only", "c1", "CPU"),
             ("llama.cpp", "PrismML fork · CPU only", "n", "CPU"),
-            ("llama.cpp", "PrismML fork · Metal GPU", "n", "GPU")]
+            ("llama.cpp", "PrismML fork · Metal GPU", "n", "GPU"),
+            ("MLX", "PrismML MLX pack · Metal GPU", "n", "GPU")]
     bar_table("Same model, same Mac: CPU against CPU, and the GPU for reference",
-              "Ternary Bonsai 2.5 27B, the same GGUF file for all three. 2K-token prompt, 128 tokens generated.",
+              "Ternary Bonsai 2.5 27B: the GGUF file, and PrismML's MLX pack of the same weights. "
+              "2K-token prompt, 128 tokens generated.",
               rows,
-              [("Decode", [sp(m, 1, "decode_tok_s") for m in (cc, lc, lg)],
-                lambda v: f"{v:.1f} tok/s", "higher is better"),
-               ("Peak RAM", [m["ram_mb"] / 1000 for m in (cc, lc, lg)],
-                lambda v: f"{v:.1f} GB", "lower is better")],
-              "Peak resident memory during the speed test, 16K context. Apple M6, 24 GB. llama.cpp run with --cache-ram 0.",
+              [("Decode", [sp(m, 1, "decode_tok_s") for m in runs], lambda v: f"{v:.1f} tok/s", "higher is better"),
+               ("Prompt processing", [sp(m, 1, "prefill_tok_s") for m in runs], lambda v: f"{v:.0f} tok/s", ""),
+               ("Peak memory", [m["ram_mb"] / 1000 for m in runs], lambda v: f"{v:.1f} GB", "lower is better")],
+              "Peak memory over the speed test (prompts up to 8K), 16K context; for MLX the macOS footprint, "
+              "which counts GPU buffers. Apple M6, 24 GB.",
               os.path.join(OUT, "engine.svg"))
     print("wrote", ", ".join(sorted(os.listdir(OUT))))
 

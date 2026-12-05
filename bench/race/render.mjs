@@ -1,5 +1,5 @@
 // Replay recorded runs side by side and write docs/img/race.gif.
-//   cd bench/race && npm i --no-save playwright && node render.mjs cpurun27.json llama-cpu.json llama-gpu.json
+//   cd bench/race && npm i --no-save playwright && node render.mjs cpurun27.json llama-cpu.json llama-gpu.json mlx-gpu.json
 // Real time until our engine is done (+2 s), then fast-forward so the slowest finishes within ~6 s.
 import { chromium } from "playwright";
 import { readFileSync, mkdirSync, rmSync } from "node:fs";
@@ -13,11 +13,12 @@ const runs = process.argv.slice(2).map(f => JSON.parse(readFileSync(path.resolve
 runs.forEach((r, i) => {
   r.ours = i === 0;
   r.hw = /GPU/.test(r.label) ? "GPU" : "CPU";
-  r.label = r.ours ? "this project · CPU only" : /GPU/.test(r.label) ? "PrismML fork · Metal GPU" : "PrismML fork · CPU only";
+  r.label = r.ours ? "this project · CPU only" : r.name === "MLX" ? "PrismML MLX pack · Metal GPU"
+    : /GPU/.test(r.label) ? "PrismML fork · Metal GPU" : "PrismML fork · CPU only";
 });
 const race = {
   prompt: runs[0].prompt, runs,
-  model: "Ternary Bonsai 2.5 27B · the same 5.9 GB GGUF file for all three",
+  model: "Ternary Bonsai 2.5 27B · the same weights for all: GGUF file, MLX pack for MLX",
   machine: "Apple M6 · 24 GB · 12 CPU threads",
   foot: "Temperature 0 · each engine ran alone, replayed together in real time",
 };
@@ -29,7 +30,7 @@ for (let t = 0; t <= Math.min(realEnd, last); t += 1 / FPS) times.push([t, ""]);
 for (let t = realEnd; t <= last; t += speed / FPS) times.push([t, `▶▶ ${speed}× speed until the others finish`]);
 const text = r => r.events.map(e => e[1]).join("");
 const same = runs.every(r => text(r) === text(runs[0]));
-for (let i = 0; i < HOLD * FPS; i++) times.push([last + 0.001, same ? "✓ all three wrote the same answer, word for word" : ""]);
+for (let i = 0; i < HOLD * FPS; i++) times.push([last + 0.001, same ? `✓ all ${["", "one", "two", "three", "four", "five"][runs.length]} wrote the same answer, word for word` : ""]);
 
 const frames = path.join(here, "frames");
 rmSync(frames, { recursive: true, force: true });

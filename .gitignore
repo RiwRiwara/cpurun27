@@ -10,6 +10,7 @@
 /tools/llama_tok
 # python
 /.venv/
+/.venv-mlx/
 __pycache__/
 *.pyc
 # raw benchmark logs (machine-specific; results are summarized in README / docs)

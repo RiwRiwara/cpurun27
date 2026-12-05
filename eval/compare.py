@@ -246,6 +246,8 @@ def main():
     ap.add_argument("--n-thai", type=int, default=162)
     ap.add_argument("--lengths", default="16,64,256", help="speed prompts, in sections of ~31 tokens")
     ap.add_argument("--pid", type=int, help="server process: record its peak RSS")
+    ap.add_argument("--mem", choices=["rss", "footprint"], default="rss",
+                    help="what --pid records: RSS, or the macOS footprint (counts GPU buffers, e.g. for MLX)")
     ap.add_argument("--report", nargs="*")
     a = ap.parse_args()
     if a.report:
@@ -263,8 +265,13 @@ def main():
         def poll():
             while True:
                 try:
-                    kb = int(subprocess.run(["ps", "-o", "rss=", "-p", str(a.pid)], capture_output=True, text=True).stdout.strip() or 0)
-                    peak[0] = max(peak[0], kb // 1024)
+                    if a.mem == "footprint":  # macOS: includes GPU (Metal) buffers, which RSS leaves out
+                        out = subprocess.run(["footprint", "-p", str(a.pid)], capture_output=True, text=True).stdout
+                        m = re.search(r"Footprint: ([\d.]+) (KB|MB|GB)", out)
+                        mb = float(m.group(1)) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[m.group(2)] if m else 0
+                    else:
+                        mb = int(subprocess.run(["ps", "-o", "rss=", "-p", str(a.pid)], capture_output=True, text=True).stdout.strip() or 0) // 1024
+                    peak[0] = max(peak[0], int(mb))
                 except ValueError:
                     pass
                 time.sleep(1)

@@ -1,0 +1,54 @@
+{
+ "name": "mlx-gpu",
+ "url": "http://127.0.0.1:8094/v1",
+ "model": "bonsai-2.5-27b-mlx",
+ "date": "2026-12-05 19:08",
+ "speed": [
+  {
+   "prompt_tokens": 520,
+   "ttft_s": 2.23,
+   "prefill_tok_s": 233.0,
+   "decode_tok_s": 14.68,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1960,
+   "ttft_s": 6.79,
+   "prefill_tok_s": 288.6,
+   "decode_tok_s": 14.61,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 7876,
+   "ttft_s": 29.54,
+   "prefill_tok_s": 266.6,
+   "decode_tok_s": 13.7,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 9917,
+ "gsm8k": {
+  "n": 30,
+  "correct": 29,
+  "acc": 0.967,
+  "seconds": 729
+ },
+ "mmlu": {
+  "n": 60,
+  "correct": 47,
+  "acc": 0.783,
+  "seconds": 66
+ },
+ "thai": {
+  "n": 50,
+  "correct": 24,
+  "acc": 0.48,
+  "seconds": 71
+ },
+ "tools": {
+  "n": 24,
+  "correct": 21,
+  "acc": 0.875,
+  "seconds": 124
+ }
+}

@@ -19,7 +19,7 @@
   .clock small { font: 400 13px -apple-system, sans-serif; color: var(--muted); margin-right: 8px; }
   .spec { margin-top: 14px; display: flex; gap: 28px; font-size: 13px; color: var(--muted); }
   .spec b { color: var(--text); font-weight: 600; margin-left: 6px; }
-  .lanes { margin-top: 22px; display: grid; gap: 12px; }
+  .lanes { margin-top: 20px; display: grid; gap: 10px; }
   .sep { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--muted);
          letter-spacing: .06em; text-transform: uppercase; margin: 2px 0 -2px; }
   .sep::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
@@ -60,7 +60,7 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Same model, same Mac: <span>cpurun27 on the CPU against llama.cpp on the CPU and the GPU</span></h1>
+    <h1>Same model, same Mac: <span>cpurun27 on the CPU against llama.cpp (CPU, GPU) and MLX (GPU)</span></h1>
     <div class="clock"><small>elapsed</small><span id="clock">0.0 s</span></div>
   </header>
   <div class="spec"><span>Model<b id="model"></b></span><span>Machine<b id="machine"></b></span></div>
