@@ -1,34 +1,8 @@
 {
- "_about": "Thai test text used by eval/compare.py, eval/spec_server_test.py, scripts/test_server.py and bench/mac_27b.sh. Kept here so the code itself has no Thai.",
+ "_about": "Thai test text used by eval/compare.py (multiple-choice prompts), eval/spec_server_test.py, scripts/test_server.py and bench/mac_27b.sh. Kept here so the code itself has no Thai.",
  "mcq_prompt": "ตอบคำถามต่อไปนี้ โดยตอบเพียงตัวอักษรของตัวเลือกที่ถูกต้อง ({letters}) เท่านั้น\n\nคำถาม: {q}\n{opts}\nคำตอบ:",
  "mcq_followup": "ดังนั้นตัวเลือกที่ถูกต้องคือข้อใด ตอบเพียงตัวอักษรเดียว",
  "answer_word": "คำตอบ",
- "tool_cases": [
-  [
-   "อากาศที่เชียงใหม่ตอนนี้เป็นยังไง",
-   "get_weather",
-   "city",
-   "chiang"
-  ],
-  [
-   "คำนวณ 15% ของ 2,400 ให้หน่อย ใช้เครื่องคิดเลข",
-   "calculator",
-   "expression",
-   "2400"
-  ],
-  [
-   "ค้นหาข้อมูลร้านกาแฟเปิดใหม่ในย่านอารีย์",
-   "web_search",
-   "query",
-   "อารีย์"
-  ],
-  [
-   "ส่งอีเมลไปที่ ann@example.com หัวข้อ ประชุม บอกว่าเลื่อนเป็นบ่ายสอง",
-   "send_email",
-   "to",
-   "ann@example.com"
-  ]
- ],
  "spec_server": "อธิบายว่าทำไมท้องฟ้าเป็นสีฟ้า ให้เด็กประถมเข้าใจ ประมาณ 5 ประโยค",
  "weather": "อากาศที่เชียงใหม่ตอนนี้เป็นยังไง",
  "gen": "กรุงเทพมหานครมีชื่อเสียงเรื่องอะไรบ้าง ตอบสั้นๆ 3 ข้อ"

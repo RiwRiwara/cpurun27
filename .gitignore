@@ -18,3 +18,4 @@ __pycache__/
 .DS_Store
 # Thai working notes (kept local)
 /docs/STATUS.th.md
+bench/eval/*.log

@@ -7,9 +7,9 @@
 Tasks (thinking off, temperature 0):
   speed  time to first token and prefill tok/s at ~0.5k/2k/8k-token prompts, decode tok/s (128 tokens)
   gsm8k  grade-school math, final number (eval/data/gsm8k.jsonl)
-  mmlu   57-subject multiple choice A-D (eval/data/mmlu.jsonl, spread over 23 subjects)
+  mmlu   multiple choice A-D, 5 questions from each of the 57 subjects (eval/data/mmlu.jsonl)
   thai   Thai O-NET exam, 5 choices a-e (eval/data/thai_onet.jsonl, typhoon-ai/thai_exam)
-  tools  function calling: right tool and arguments (8 cases)
+  tools  function calling: right tool and arguments, or no tool for plain questions (eval/data/tool_cases.json)
 Standard library only.
 """
 import argparse, json, os, re, sys, time, urllib.request
@@ -113,7 +113,9 @@ def task_gsm8k(c, n):
     for i, it in enumerate(items):
         p = ("Solve the math problem. Think step by step briefly, then write the final answer on the last line as "
              "'Answer: <number>'.\n\nProblem: " + it["q"])
-        o = c.chat([{"role": "user", "content": p}], 400)
+        # 1024: some models write long solutions; a lower cap scores verbosity, not math (Bonsai 2.5
+        # averages ~310 tokens here and hit a 400 cap on most of its "wrong" answers)
+        o = c.chat([{"role": "user", "content": p}], 1024)
         txt = strip_think(o["content"])
         m = re.findall(r"Answer:\s*\$?\s*(-?[\d,]*\.?\d+)", txt) or re.findall(r"-?[\d,]*\.?\d+", txt)
         got = num(m[-1]) if m else None
@@ -176,13 +178,14 @@ TOOLS = [
     {"type": "function", "function": {"name": "send_email", "description": "Send an email",
      "parameters": {"type": "object", "properties": {"to": {"type": "string"}, "subject": {"type": "string"}, "body": {"type": "string"}},
                     "required": ["to", "subject", "body"]}}},
+    {"type": "function", "function": {"name": "convert_currency", "description": "Convert an amount between currencies at today's rate",
+     "parameters": {"type": "object", "properties": {"amount": {"type": "number"}, "from": {"type": "string", "description": "ISO code, e.g. USD"},
+                    "to": {"type": "string", "description": "ISO code, e.g. EUR"}}, "required": ["amount", "from", "to"]}}},
+    {"type": "function", "function": {"name": "get_time", "description": "Current local time in a time zone",
+     "parameters": {"type": "object", "properties": {"timezone": {"type": "string", "description": "IANA name, e.g. Europe/Paris"}}, "required": ["timezone"]}}},
 ]
-TOOL_CASES = [
-    ("What's the weather in Tokyo right now?", "get_weather", "city", "tokyo"),
-    ("Use the calculator: what is 1234 * 5678?", "calculator", "expression", "1234"),
-    ("Search the web for the latest news about the Raspberry Pi 6.", "web_search", "query", "raspberry"),
-    ("Email bob@example.com with subject 'Lunch' and say I'll be 10 minutes late.", "send_email", "to", "bob@example.com"),
-] + [tuple(c) for c in TH["tool_cases"]]  # the same four requests in Thai
+# [request, tool or None (must answer without one), argument, substring the argument must contain]
+TOOL_CASES = json.load(open(os.path.join(HERE, "data", "tool_cases.json"), encoding="utf-8"))["cases"]
 
 
 def task_tools(c):
@@ -190,8 +193,8 @@ def task_tools(c):
     for i, (q, fn, key, want) in enumerate(TOOL_CASES):
         o = c.chat([{"role": "user", "content": q}], 200, tools=TOOLS, stream=False)
         calls = (o["msg"] or {}).get("tool_calls") or []
-        good = False
-        if calls:
+        good = fn is None and not calls  # a plain question: answering without a tool is right
+        if calls and fn:
             f = calls[0].get("function", {})
             try:
                 args = json.loads(f.get("arguments") or "{}")
@@ -204,6 +207,13 @@ def task_tools(c):
 
 
 # ------------------------------------------------------------------ report
+
+def ci95(r):
+    """Half-width of the 95% Wilson interval, in percentage points."""
+    n, k, z = r["n"], r["correct"], 1.96
+    p = k / n
+    return 100 * z * ((p * (1 - p) + z * z / (4 * n)) / n) ** 0.5 / (1 + z * z / n)
+
 
 def report(paths):
     rs = [json.load(open(p)) for p in paths]
@@ -221,7 +231,7 @@ def report(paths):
             cell(r, lambda r: f"{r['speed'][i]['prompt_tokens']} tok: {r['speed'][i]['ttft_s']} s, {r['speed'][i]['prefill_tok_s']}") for r in rs) + " |")
     print("| decode tok/s (shortest prompt) | " + " | ".join(cell(r, lambda r: str(r["speed"][0]["decode_tok_s"])) for r in rs) + " |")
     for t in ["gsm8k", "mmlu", "thai", "tools"]:
-        print(f"| {t} accuracy | " + " | ".join(cell(r, lambda r: f"{r[t]['acc'] * 100:.0f}% ({r[t]['correct']}/{r[t]['n']}, {r[t]['seconds']} s)") for r in rs) + " |")
+        print(f"| {t} accuracy (95% CI) | " + " | ".join(cell(r, lambda r: f"{r[t]['acc'] * 100:.0f}% ±{ci95(r[t]):.0f} ({r[t]['correct']}/{r[t]['n']}, {r[t]['seconds']} s)") for r in rs) + " |")
     print("| peak RAM | " + " | ".join(cell(r, lambda r: f"{r['ram_mb']} MB") for r in rs) + " |")
 
 
@@ -231,9 +241,9 @@ def main():
     ap.add_argument("--name", default="server")
     ap.add_argument("--out")
     ap.add_argument("--tasks", default="speed,gsm8k,mmlu,thai,tools")
-    ap.add_argument("--n-gsm8k", type=int, default=30)
-    ap.add_argument("--n-mmlu", type=int, default=60)
-    ap.add_argument("--n-thai", type=int, default=50)
+    ap.add_argument("--n-gsm8k", type=int, default=200)
+    ap.add_argument("--n-mmlu", type=int, default=285)
+    ap.add_argument("--n-thai", type=int, default=162)
     ap.add_argument("--lengths", default="16,64,256", help="speed prompts, in sections of ~31 tokens")
     ap.add_argument("--pid", type=int, help="server process: record its peak RSS")
     ap.add_argument("--report", nargs="*")
@@ -258,6 +268,9 @@ def main():
                 time.sleep(1)
         threading.Thread(target=poll, daemon=True).start()
     print(f"# {a.name} ({c.model}) at {a.url}: {', '.join(tasks)}", flush=True)
+    # one short request first, not measured: pages the weights in from disk (a cold first prefill
+    # would otherwise be timed as a read of the whole file)
+    c.chat([{"role": "user", "content": "Hello"}], 8)
     for t in tasks:
         if t == "speed":
             res["speed"] = task_speed(c, [int(x) for x in a.lengths.split(",")])

@@ -1,0 +1,54 @@
+{
+ "name": "bonsai9-cpurun27",
+ "url": "http://127.0.0.1:8103/v1",
+ "model": "Ternary-Bonsai-2-9B-PTQ1_0",
+ "date": "2026-12-05 15:02",
+ "speed": [
+  {
+   "prompt_tokens": 520,
+   "ttft_s": 3.24,
+   "prefill_tok_s": 160.4,
+   "decode_tok_s": 38.86,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1960,
+   "ttft_s": 12.73,
+   "prefill_tok_s": 153.9,
+   "decode_tok_s": 36.15,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 7876,
+   "ttft_s": 57.25,
+   "prefill_tok_s": 137.6,
+   "decode_tok_s": 32.51,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 2549,
+ "gsm8k": {
+  "n": 200,
+  "correct": 187,
+  "acc": 0.935,
+  "seconds": 1597
+ },
+ "mmlu": {
+  "n": 285,
+  "correct": 201,
+  "acc": 0.705,
+  "seconds": 291
+ },
+ "thai": {
+  "n": 162,
+  "correct": 71,
+  "acc": 0.438,
+  "seconds": 198
+ },
+ "tools": {
+  "n": 24,
+  "correct": 23,
+  "acc": 0.958,
+  "seconds": 128
+ }
+}

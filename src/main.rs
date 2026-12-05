@@ -299,7 +299,12 @@ fn main() {
             eprintln!("serving {id} | context {} | RSS {:.0} MB | threads {}", m.cfg.seq_len, peak_rss_mb(), rayon::current_num_threads());
             qwen35::warm_weights();
             let mut m = m;
-            // MTP head for speculative decoding (greedy requests): -d <mtp.gguf>
+            // MTP head for speculative decoding (greedy requests): -d <mtp.gguf>, or the model's own
+            // head when the file has one (Bonsai 2.5 "-mtp.gguf"; CPURUN_MTP=0 turns that off)
+            let own_head = draft_path.is_none()
+                && std::env::var("CPURUN_MTP").map_or(true, |v| v != "0")
+                && gguf::Gguf::open(Path::new(checkpoint)).is_ok_and(|g| g.u("qwen35.nextn_predict_layers").unwrap_or(0) > 0);
+            let draft_path = if own_head { Some(checkpoint.to_string()) } else { draft_path };
             if let Some(d) = draft_path.as_deref() {
                 match m.load_mtp(Path::new(d)) {
                     Ok(()) => eprintln!("MTP head: {d} (speculative decoding for temperature-0 requests, {}) | RSS {:.0} MB", m.mtp.as_ref().unwrap().fmt.name(), peak_rss_mb()),

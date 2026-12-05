@@ -1,0 +1,54 @@
+{
+ "name": "qwen9-q4km-llamacpp",
+ "url": "http://127.0.0.1:8102/v1",
+ "model": "models/Qwen3.5-9B-Q4_K_M.gguf",
+ "date": "2026-12-05 13:11",
+ "speed": [
+  {
+   "prompt_tokens": 520,
+   "ttft_s": 5.78,
+   "prefill_tok_s": 89.9,
+   "decode_tok_s": 13.67,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1960,
+   "ttft_s": 22.79,
+   "prefill_tok_s": 86.0,
+   "decode_tok_s": 13.14,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 7876,
+   "ttft_s": 99.53,
+   "prefill_tok_s": 79.1,
+   "decode_tok_s": 10.56,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 10203,
+ "gsm8k": {
+  "n": 200,
+  "correct": 191,
+  "acc": 0.955,
+  "seconds": 6698
+ },
+ "mmlu": {
+  "n": 285,
+  "correct": 230,
+  "acc": 0.807,
+  "seconds": 443
+ },
+ "thai": {
+  "n": 162,
+  "correct": 97,
+  "acc": 0.599,
+  "seconds": 416
+ },
+ "tools": {
+  "n": 24,
+  "correct": 23,
+  "acc": 0.958,
+  "seconds": 80
+ }
+}

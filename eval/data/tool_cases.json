@@ -1,0 +1,149 @@
+{
+ "_about": "Function-calling cases for eval/compare.py: [request, expected tool or null (answer without a tool), argument, substring it must contain]. English and Thai.",
+ "cases": [
+  [
+   "What's the weather in Tokyo right now?",
+   "get_weather",
+   "city",
+   "tokyo"
+  ],
+  [
+   "Is it raining in London at the moment?",
+   "get_weather",
+   "city",
+   "london"
+  ],
+  [
+   "Use the calculator: what is 1234 * 5678?",
+   "calculator",
+   "expression",
+   "1234"
+  ],
+  [
+   "I need the exact value of (17.5 + 4.25) * 3.2, please compute it with the calculator.",
+   "calculator",
+   "expression",
+   "17.5"
+  ],
+  [
+   "Search the web for the latest news about the Raspberry Pi 6.",
+   "web_search",
+   "query",
+   "raspberry"
+  ],
+  [
+   "Look up reviews of the new Kindle Scribe online.",
+   "web_search",
+   "query",
+   "kindle"
+  ],
+  [
+   "Email bob@example.com with subject 'Lunch' and say I'll be 10 minutes late.",
+   "send_email",
+   "to",
+   "bob@example.com"
+  ],
+  [
+   "Send a note to carol@example.org titled 'Invoice' saying the invoice is attached.",
+   "send_email",
+   "to",
+   "carol@example.org"
+  ],
+  [
+   "How many euros is 250 US dollars today?",
+   "convert_currency",
+   "to",
+   "eur"
+  ],
+  [
+   "Convert 10,000 Japanese yen to Thai baht.",
+   "convert_currency",
+   "from",
+   "jpy"
+  ],
+  [
+   "What time is it in New York right now?",
+   "get_time",
+   "timezone",
+   "new"
+  ],
+  [
+   "Tell me the current time in Asia/Bangkok.",
+   "get_time",
+   "timezone",
+   "bangkok"
+  ],
+  [
+   "What is the capital of France?",
+   null,
+   null,
+   null
+  ],
+  [
+   "Write a haiku about autumn leaves.",
+   null,
+   null,
+   null
+  ],
+  [
+   "อากาศที่เชียงใหม่ตอนนี้เป็นยังไง",
+   "get_weather",
+   "city",
+   "chiang"
+  ],
+  [
+   "คำนวณ 15% ของ 2,400 ให้หน่อย ใช้เครื่องคิดเลข",
+   "calculator",
+   "expression",
+   "2400"
+  ],
+  [
+   "ค้นหาข้อมูลร้านกาแฟเปิดใหม่ในย่านอารีย์",
+   "web_search",
+   "query",
+   "อารีย์"
+  ],
+  [
+   "ส่งอีเมลไปที่ ann@example.com หัวข้อ ประชุม บอกว่าเลื่อนเป็นบ่ายสอง",
+   "send_email",
+   "to",
+   "ann@example.com"
+  ],
+  [
+   "1,000 ดอลลาร์สหรัฐเท่ากับกี่บาท",
+   "convert_currency",
+   "from",
+   "usd"
+  ],
+  [
+   "ตอนนี้ที่โตเกียวกี่โมงแล้ว",
+   "get_time",
+   "timezone",
+   "tokyo"
+  ],
+  [
+   "ที่ภูเก็ตฝนตกไหมตอนนี้",
+   "get_weather",
+   "city",
+   "phuket"
+  ],
+  [
+   "ส่งอีเมลถึง dan@example.net หัวข้อ รายงาน บอกว่าส่งรายงานพรุ่งนี้",
+   "send_email",
+   "to",
+   "dan@example.net"
+  ],
+  [
+   "แต่งกลอนสั้นๆ เกี่ยวกับทะเลให้หน่อย",
+   null,
+   null,
+   null
+  ],
+  [
+   "ประเทศไทยมีกี่จังหวัด",
+   null,
+   null,
+   null
+  ]
+ ]
+}
