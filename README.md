@@ -28,7 +28,7 @@ Measured on one Mac (Apple M6, 24 GB), Bonsai 27B, CPU only:
 
 ```bash
 # Rust (once): curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-git clone https://github.com/<you>/cpurun27 && cd cpurun27
+git clone https://github.com/RiwRiwara/cpurun27 && cd cpurun27
 bash scripts/get_bonsai.sh            # Bonsai 2.5 27B with its MTP head, 6.2 GB, checked by sha256
 bash scripts/chat27.sh                # builds, serves on http://127.0.0.1:8080 and opens the chat page
 ```

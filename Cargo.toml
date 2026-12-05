@@ -5,6 +5,7 @@ edition = "2021"
 description = "Run a 27B ternary LLM (Ternary Bonsai) on the CPU of a Mac in ~7 GB of RAM: Rust, no GPU."
 license = "Apache-2.0"
 readme = "README.md"
+repository = "https://github.com/RiwRiwara/cpurun27"
 keywords = ["llm", "inference", "ternary", "apple-silicon", "cpu"]
 
 [dependencies]
