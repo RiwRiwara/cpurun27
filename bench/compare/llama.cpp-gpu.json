@@ -1,32 +1,32 @@
 {
  "name": "llama.cpp-gpu",
  "url": "http://127.0.0.1:8092/v1",
- "model": "models/bonsai-27b.gguf",
- "date": "2026-12-04 18:55",
+ "model": "models/bonsai-2.5-27b-mtp.gguf",
+ "date": "2026-12-05 17:03",
  "speed": [
   {
    "prompt_tokens": 520,
    "ttft_s": 2.83,
-   "prefill_tok_s": 183.6,
-   "decode_tok_s": 14.97,
+   "prefill_tok_s": 184.0,
+   "decode_tok_s": 17.79,
    "generated": 128
   },
   {
    "prompt_tokens": 1960,
-   "ttft_s": 9.17,
-   "prefill_tok_s": 213.8,
-   "decode_tok_s": 14.34,
+   "ttft_s": 9.0,
+   "prefill_tok_s": 217.8,
+   "decode_tok_s": 17.39,
    "generated": 128
   },
   {
    "prompt_tokens": 7876,
-   "ttft_s": 37.33,
-   "prefill_tok_s": 211.0,
-   "decode_tok_s": 13.61,
+   "ttft_s": 37.21,
+   "prefill_tok_s": 211.7,
+   "decode_tok_s": 16.24,
    "generated": 128
   }
  ],
- "ram_mb": 11882,
+ "ram_mb": 7414,
  "gsm8k": {
   "n": 15,
   "correct": 12,

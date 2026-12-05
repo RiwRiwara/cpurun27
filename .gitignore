@@ -19,3 +19,6 @@ __pycache__/
 # Thai working notes (kept local)
 /docs/STATUS.th.md
 bench/eval/*.log
+/bench/race/node_modules/
+/bench/race/frames/
+/bench/race/package*.json

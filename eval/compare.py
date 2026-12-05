@@ -255,7 +255,9 @@ def main():
     if a.out and os.path.exists(a.out):
         res.update({k: v for k, v in json.load(open(a.out)).items() if k not in res})
     tasks = a.tasks.split(",")
-    peak = [res.get("ram_mb", 0)]
+    # peak RSS over all tasks run for this backend; a new speed run (the longest prompts) starts over,
+    # so a rerun on a quieter machine is not stuck with an older, higher peak
+    peak = [0 if "speed" in tasks else res.get("ram_mb", 0)]
     if a.pid:
         import subprocess, threading
         def poll():

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>cpurun27 race replay</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #151b23; --line: #2a313c; --text: #f0f6fc; --muted: #9198a1;
+    --accent: #338ced; --done: #3fb950;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); width: 1200px; height: 675px; overflow: hidden; }
+  .wrap { padding: 30px 36px 0; height: 100%; display: flex; flex-direction: column; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
+  .kicker { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .prompt { margin-top: 8px; font-size: 15px; color: var(--text); max-width: 860px; line-height: 1.4; }
+  .clock { text-align: right; }
+  .clock b { display: block; font: 600 34px/1 ui-monospace, "SF Mono", Menlo, monospace; margin-top: 6px; }
+  .ff { height: 16px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .ff.ok { color: var(--done); }
+  .ff { white-space: nowrap; }
+  .done .status .dot { display: none; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 22px; flex: 1; min-height: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+          display: flex; flex-direction: column; min-height: 0; }
+  .card.ours { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; }
+  .name { font-size: 18px; font-weight: 600; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .rate { text-align: right; }
+  .rate b { font: 600 30px/1 ui-monospace, "SF Mono", Menlo, monospace; }
+  .ours .rate b { color: var(--accent); }
+  .rate span { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin: 14px 0 10px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--muted); border-radius: 2px; }
+  .ours .bar i { background: var(--accent); }
+  .status { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
+                 margin-right: 6px; vertical-align: 1px; }
+  .done .status .dot { background: var(--done); }
+  .out { margin-top: 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow: hidden;
+         color: #d1d7e0; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end;
+         -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 56px); }
+  .out b { color: var(--text); font-weight: 600; }
+  .done .status .st { color: var(--done); }
+  .out .caret { display: inline-block; width: 7px; height: 15px; background: var(--muted); vertical-align: -2px; }
+  .ours .out .caret { background: var(--accent); }
+  footer { text-align: center; font-size: 12px; color: var(--muted); padding: 14px 0 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="kicker">Same model · same Mac · same prompt</div>
+      <div class="prompt" id="prompt"></div>
+    </div>
+    <div class="clock"><span class="kicker">Elapsed</span><b id="clock">0.0 s</b><div class="ff" id="ff"></div></div>
+  </header>
+  <div class="grid" id="grid"></div>
+  <footer id="foot"></footer>
+</div>
+<script>
+// window.RACE = {runs: [{name, label, ours, tokens, first_s, total_s, events: [[t, text], ...]}], foot}
+// window.render(t) draws the state t seconds after every engine received the prompt.
+const R = window.RACE;
+document.getElementById("prompt").textContent = "“" + R.prompt + "”";
+document.getElementById("foot").textContent = R.foot;
+const grid = document.getElementById("grid");
+const cards = R.runs.map(run => {
+  const el = document.createElement("div");
+  el.className = "card" + (run.ours ? " ours" : "");
+  el.innerHTML = `<div class="top"><div><div class="name"></div><div class="sub"></div></div>
+    <div class="rate"><b>–</b><span>tok/s</span></div></div>
+    <div class="bar"><i></i></div><div class="status"><span class="st"></span><span class="tk"></span></div>
+    <div class="out"><div class="txt"></div></div>`;
+  el.querySelector(".name").textContent = run.name;
+  el.querySelector(".sub").textContent = run.label;
+  grid.appendChild(el);
+  run.chars = run.events.reduce((n, e) => n + e[1].length, 0);
+  return el;
+});
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+// light markdown for display: **bold** and "*   " bullets
+const md = s => esc(s).replace(/^\*\s+/gm, "• ").replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+window.render = (t, ff) => {
+  document.getElementById("clock").textContent = t.toFixed(1) + " s";
+  const f = document.getElementById("ff"); f.textContent = ff || ""; f.classList.toggle("ok", (ff || "").startsWith("✓"));
+  R.runs.forEach((run, i) => {
+    const el = cards[i];
+    let text = "";
+    for (const [et, d] of run.events) { if (et <= t) text += d; else break; }
+    const done = t >= run.total_s;
+    const toks = done ? run.tokens : Math.round(run.tokens * text.length / run.chars);
+    const rate = done ? run.decode_tok_s : (t > run.first_s + 0.5 && toks > 1 ? (toks - 1) / (t - run.first_s) : null);
+    el.classList.toggle("done", done);
+    el.querySelector(".rate b").textContent = rate ? rate.toFixed(1) : "–";
+    el.querySelector(".bar i").style.width = (100 * toks / run.tokens).toFixed(1) + "%";
+    el.querySelector(".st").innerHTML = '<span class="dot"></span>' +
+      (done ? `✓ done in ${run.total_s.toFixed(1)} s` : t < run.first_s ? "reading the prompt…" : "writing");
+    el.querySelector(".tk").textContent = `${toks} tokens`;
+    el.querySelector(".txt").innerHTML = md(text) + (done ? "" : '<span class="caret"></span>');
+  });
+};
+window.render(0);
+</script>
+</body>
+</html>

@@ -28,10 +28,10 @@ for b in ${ONLY:-cpurun gpu cpu}; do
   case $b in
     cpurun) start cpurun27-cpu 8091 target/release/cpurun27 "$MODEL" -m serve -P 8091 -c 16384 &&
          run cpurun27-cpu 8091 ${TASKS:-speed,gsm8k,mmlu,thai,tools} $N ;;
-    gpu) start llama.cpp-gpu 8092 "$LLAMA/build/bin/llama-server" -m "$MODEL" -ngl 99 -c 16384 -np 1 --jinja --port 8092 -t $T &&
+    gpu) start llama.cpp-gpu 8092 "$LLAMA/build/bin/llama-server" -m "$MODEL" -ngl 99 -c 16384 -np 1 --cache-ram 0 --jinja --port 8092 -t $T &&
          run llama.cpp-gpu 8092 ${TASKS:-speed,gsm8k,mmlu,thai,tools} $N ;;
     # CPU llama.cpp decodes ~3 tok/s: speed only (quality = same weights as the GPU run), 8k prompt skipped
-    cpu) start llama.cpp-cpu 8093 "$LLAMA/build/bin/llama-server" -m "$MODEL" -ngl 0 -c 16384 -np 1 --jinja --port 8093 -t $T &&
+    cpu) start llama.cpp-cpu 8093 "$LLAMA/build/bin/llama-server" -m "$MODEL" -ngl 0 -c 16384 -np 1 --cache-ram 0 --jinja --port 8093 -t $T &&
          run llama.cpp-cpu 8093 speed --lengths 16,64 ;;
   esac
 done
