@@ -108,7 +108,7 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
 
 | | |
 |---|---|
-| **Bonsai 27B ≈ Qwen3.5-9B Q4 in quality** | Every difference is inside the 95% interval. Bonsai 27B decodes 25–40% faster (more at long context), processes prompts at about two thirds the speed and needs ~1.6 GB more RAM. |
+| **Bonsai 27B ≈ Qwen3.5-9B Q4 in quality** | Every difference is inside the 95% interval. Against Qwen3.5-9B on PrismML's llama.cpp fork, Bonsai 27B decodes 25–40% faster (more at long context), processes prompts at about two thirds the speed and needs ~1.6 GB more RAM. Stock llama.cpp (December 2026) runs Qwen3.5-9B faster: about as fast as Bonsai 27B on cpurun27 (17.1 vs 16.9 tok/s at 2K, [more models](#more-models-speed-and-memory-only)), so the gain is a 3x larger model at the same speed, not a faster answer. |
 | **Bonsai 9B is the light mode** | 2.4 GB, ~3x faster decode and ~1.7–1.9x faster prompt processing than the 4-bit 9B, same GSM8K and tool-call scores, lower MMLU and Thai. |
 
 <details>
