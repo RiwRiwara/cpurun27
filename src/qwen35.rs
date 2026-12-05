@@ -1287,7 +1287,8 @@ fn tl_cache(path: &std::path::Path, g: &Gguf) -> std::io::Result<HashMap<String,
     let meta = std::fs::metadata(path)?;
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     let key = format!("tl v1 rows{} blk{} | {}@{}", crate::tl::ROWS, crate::tl::BLOCK_BYTES, meta.len(), mtime);
-    let mut names: Vec<&String> = g.tensors.iter().filter(|(n, t)| t.ty == T_PTQ1_0 && n.as_str() != "token_embd.weight").map(|(n, _)| n).collect();
+    let tied = !g.tensors.contains_key("output.weight"); // version 2: the token embedding is also the output matrix
+    let mut names: Vec<&String> = g.tensors.iter().filter(|(n, t)| t.ty == T_PTQ1_0 && (tied || n.as_str() != "token_embd.weight")).map(|(n, _)| n).collect();
     names.sort();
     let cpath = std::path::PathBuf::from(format!("{}.tl", path.display()));
     let open_map = |p: &std::path::Path| -> std::io::Result<Option<HashMap<String, &'static [u8]>>> {
@@ -1781,10 +1782,14 @@ impl Qwen35 {
         let block = hk("block_size").and_then(|v| v.as_u()).unwrap_or(0) as usize;
         let mut sign_by_width: HashMap<usize, Vec<f32>> = HashMap::new();
         let mut folded: std::collections::HashSet<String> = std::collections::HashSet::new();
+        // version 1: separate output.weight. Version 2 (Bonsai 2 2B/4B): no output.weight, the output is the
+        // token embedding read as a folded weight (tied_output), the embedding lookup keeps the inverse transform
+        let version = hk("version").and_then(|v| v.as_u());
+        let tied = matches!(hk("tied_output"), Some(crate::gguf::Val::B(true)));
         if block > 0 {
             if hk("transform").and_then(|v| v.as_s()) != Some("normalized-sylvester-walsh-hadamard")
                 || hk("axis").and_then(|v| v.as_s()) != Some("input-last-dimension")
-                || hk("version").and_then(|v| v.as_u()) != Some(1)
+                || !matches!((version, tied), (Some(1), false) | (Some(2), true))
             {
                 return Err(ioerr("unsupported prism.hadamard settings".into()));
             }
@@ -1884,7 +1889,7 @@ impl Qwen35 {
                 w2: mat(&p("ffn_down.weight"))?,
             });
         }
-        let out = mat("output.weight")?;
+        let out = if tied { None } else { Some(mat("output.weight")?) };
         let out_norm = g.f32("output_norm.weight")?;
         let (emb, et) = g.data("token_embd.weight")?;
         if et.ty != T_PTQ1_0 {
@@ -1896,6 +1901,10 @@ impl Qwen35 {
         }
         drop(mat);
         let emb_rot = rot_for(cfg.dim, false)?;
+        let out = match out {
+            Some(m) => m,
+            None => Mat::Ternary { data: emb, rows: et.rows(), cols: et.cols(), rot: Some(emb_rot), tl: tl_map.get("token_embd.weight").copied() },
+        };
 
         let kv_dim = cfg.n_kv_heads * cfg.head_dim;
         let max_in = cfg.dim.max(cfg.hidden).max(cfg.nv * cfg.dv).max(cfg.n_heads * cfg.head_dim);

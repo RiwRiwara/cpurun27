@@ -1,0 +1,29 @@
+{
+ "name": "cpurun27-bonsai2-2b",
+ "url": "http://127.0.0.1:8110/v1",
+ "model": "Ternary-Bonsai-2-2B-PTQ1_0",
+ "date": "2026-12-06 00:45",
+ "speed": [
+  {
+   "prompt_tokens": 520,
+   "ttft_s": 0.77,
+   "prefill_tok_s": 675.4,
+   "decode_tok_s": 137.71,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1960,
+   "ttft_s": 3.08,
+   "prefill_tok_s": 637.0,
+   "decode_tok_s": 132.03,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 780,
+ "engine": "cpurun",
+ "file": "Ternary-Bonsai-2-2B-PTQ1_0.gguf",
+ "file_gb": 0.43,
+ "cpu_s": 61,
+ "wall_s": 6,
+ "avg_cores": 10.2
+}

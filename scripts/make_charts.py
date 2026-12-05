@@ -72,7 +72,7 @@ def bar_table(title, subtitle, rows, cols, note, path):
         if hint:
             body.append(text(x0 + col_w - 28, top - 10, hint, "s", 11, "end"))
         vmax = max(vals) * 1.0
-        span = col_w - 76  # room for the value label at the tip
+        span = col_w - 84  # room for the value label at the tip
         body.append(f'<line class="b" x1="{x0:.1f}" x2="{x0:.1f}" y1="{top:.1f}" '
                     f'y2="{top + row_h * len(rows):.1f}" stroke-width="1"/>')
         for i, (v, (_, _, cls, *_)) in enumerate(zip(vals, rows)):
@@ -233,7 +233,31 @@ def main():
     gpu = [("llama.cpp, Metal GPU", sp(runs[2], 0, "decode_tok_s")), ("MLX, Metal GPU", sp(runs[3], 0, "decode_tok_s"))]
     threads_chart(load("bench/compare/cpurun27-threads.json"), load("bench/compare/llama.cpp-cpu-threads.json"),
                   gpu, os.path.join(OUT, "threads.svg"))
-    print("wrote", ", ".join(sorted(os.listdir(OUT))))
+    # many models, speed and RAM only (bench/mac_models.sh)
+    mrows = [  # file, label, sublabel, class
+        ("cpurun27-bonsai2.5-27b", "Bonsai 2.5 27B", "cpurun27 · ternary · MTP on", "c1"),
+        ("llamacpp-bonsai2.5-27b-q2", "Bonsai 2.5 27B", "stock llama.cpp · Q2_0 file", "c2"),
+        ("iklcpp-bonsai2.5-27b", "Bonsai 2.5 27B", "ik_llama.cpp · same file", "c2"),
+        ("cpurun27-bonsai2-9b", "Bonsai 2 9B", "cpurun27 · ternary", "c1"),
+        ("cpurun27-bonsai2-4b", "Bonsai 2 4B", "cpurun27 · ternary", "c1"),
+        ("cpurun27-bonsai2-2b", "Bonsai 2 2B", "cpurun27 · ternary", "c1"),
+        ("gemma4-12b", "Gemma 4 12B", "llama.cpp · Q4_K_M", "n"),
+        ("qwen3.5-9b", "Qwen3.5 9B", "llama.cpp · Q4_K_M", "n"),
+        ("llama3.1-8b", "Llama 3.1 8B", "llama.cpp · Q4_K_M", "n"),
+        ("gemma4-e4b", "Gemma 4 E4B", "llama.cpp · Q4_K_M", "n"),
+        ("qwen3.5-4b", "Qwen3.5 4B", "llama.cpp · Q4_K_M", "n"),
+    ]
+    md = [load(f"bench/models/{f}.json") for f, *_ in mrows]
+    bar_table("Many models on the CPU: speed and memory",
+              "Apple M6, 24 GB, 12 threads, no GPU. 2K-token prompt, 128 tokens generated.",
+              [(l, s, c) for _, l, s, c in mrows],
+              [("Decode", [sp(m, 1, "decode_tok_s") for m in md], lambda v: f"{v:.1f} tok/s" if v < 100 else f"{v:.0f} tok/s",
+                "higher is better"),
+               ("Prompt processing", [sp(m, 1, "prefill_tok_s") for m in md], lambda v: f"{v:.0f} tok/s", ""),
+               ("Peak memory", [m["ram_mb"] / 1000 for m in md], lambda v: f"{v:.1f} GB", "lower is better")],
+              "Peak RSS with a 16K context; llama.cpp loads without mmap. Speed and memory only, not quality.",
+              os.path.join(OUT, "models.svg"))
+    print("wrote",", ".join(sorted(os.listdir(OUT))))
 
 
 if __name__ == "__main__":

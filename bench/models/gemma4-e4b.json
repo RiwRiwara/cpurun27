@@ -1,0 +1,29 @@
+{
+ "name": "gemma4-e4b",
+ "url": "http://127.0.0.1:8110/v1",
+ "model": "models/gemma-4-E4B-it-Q4_K_M.gguf",
+ "date": "2026-12-06 00:50",
+ "speed": [
+  {
+   "prompt_tokens": 518,
+   "ttft_s": 2.21,
+   "prefill_tok_s": 234.0,
+   "decode_tok_s": 20.21,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1958,
+   "ttft_s": 7.76,
+   "prefill_tok_s": 252.4,
+   "decode_tok_s": 21.18,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 3580,
+ "engine": "upstream",
+ "file": "gemma-4-E4B-it-Q4_K_M.gguf",
+ "file_gb": 4.98,
+ "cpu_s": 259,
+ "wall_s": 23,
+ "avg_cores": 11.3
+}

@@ -1,0 +1,29 @@
+{
+ "name": "qwen3.5-4b",
+ "url": "http://127.0.0.1:8110/v1",
+ "model": "models/Qwen3.5-4B-Q4_K_M.gguf",
+ "date": "2026-12-06 00:49",
+ "speed": [
+  {
+   "prompt_tokens": 520,
+   "ttft_s": 3.05,
+   "prefill_tok_s": 170.2,
+   "decode_tok_s": 29.88,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1960,
+   "ttft_s": 12.66,
+   "prefill_tok_s": 154.8,
+   "decode_tok_s": 29.71,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 4081,
+ "engine": "upstream",
+ "file": "Qwen3.5-4B-Q4_K_M.gguf",
+ "file_gb": 2.74,
+ "cpu_s": 286,
+ "wall_s": 25,
+ "avg_cores": 11.4
+}

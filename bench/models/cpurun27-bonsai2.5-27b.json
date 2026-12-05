@@ -1,0 +1,29 @@
+{
+ "name": "cpurun27-bonsai2.5-27b",
+ "url": "http://127.0.0.1:8110/v1",
+ "model": "bonsai-2.5-27b-mtp",
+ "date": "2026-12-06 00:32",
+ "speed": [
+  {
+   "prompt_tokens": 520,
+   "ttft_s": 7.99,
+   "prefill_tok_s": 65.1,
+   "decode_tok_s": 15.69,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1960,
+   "ttft_s": 31.39,
+   "prefill_tok_s": 62.4,
+   "decode_tok_s": 15.35,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 7170,
+ "engine": "cpurun",
+ "file": "bonsai-2.5-27b-mtp.gguf",
+ "file_gb": 6.23,
+ "cpu_s": 610,
+ "wall_s": 69,
+ "avg_cores": 8.8
+}

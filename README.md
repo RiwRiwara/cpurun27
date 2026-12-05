@@ -155,6 +155,39 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
 
 </details>
 
+### More models, speed and memory only
+
+The same speed test on the CPU for every Bonsai size cpurun27 runs, Bonsai 27B on the other CPU
+engines, and popular 4-bit models on stock llama.cpp. This compares speed and memory only, not
+quality: a smaller or faster model is not a better one.
+
+<p align="center"><img src="docs/img/models.svg" alt="Decode speed, prompt processing speed and peak memory for Bonsai 2B to 27B on cpurun27, Bonsai 27B on stock llama.cpp and ik_llama.cpp, and Gemma 4, Qwen3.5 and Llama 3.1 in Q4_K_M on llama.cpp, all on the CPU" width="820"></p>
+
+| model | engine | file | peak RAM | prompt processing (tok/s) | decode (tok/s) | busy cores |
+|---|---|---|---|---|---|---|
+| **Bonsai 2.5 27B** | **cpurun27** | 6.2 GB | 7.2 GB | 62–65 | 15.4–15.7 | 8.8 |
+| Bonsai 2.5 27B | stock llama.cpp (`Q2_0`) | 7.7 GB | 9.3 GB | 24–25 | 5.8–6.4 | 6.6 |
+| Bonsai 2.5 27B | ik_llama.cpp | 6.2 GB | 7.1 GB | 6 | 2.5–2.6 | 11.2 |
+| **Bonsai 2 9B** | **cpurun27** | 2.0 GB | 2.2 GB | 178–201 | 38–40 | 9.2 |
+| **Bonsai 2 4B** | **cpurun27** | 0.95 GB | 1.5 GB | 204–219 | 68–70 | 10.6 |
+| **Bonsai 2 2B** | **cpurun27** | 0.43 GB | 0.8 GB | 637–675 | 132–138 | 10.2 |
+| Gemma 4 12B Q4_K_M | stock llama.cpp | 7.1 GB | 8.2 GB | 55–65 | 7.9–11.8 | 11.2 |
+| Qwen3.5 9B Q4_K_M | stock llama.cpp | 5.7 GB | 5.9 GB | 85–87 | 17.1–18.1 | 11.5 |
+| Llama 3.1 8B Q4_K_M | stock llama.cpp | 4.9 GB | 6.9 GB | 93–102 | 14.0–18.4 | 11.5 |
+| Gemma 4 E4B Q4_K_M | stock llama.cpp | 5.0 GB | 3.6 GB | 234–252 | 20–21 | 11.3 |
+| Qwen3.5 4B Q4_K_M | stock llama.cpp | 2.7 GB | 4.1 GB | 155–170 | 29.7–29.9 | 11.4 |
+
+- ~500- and ~2000-token prompts (the ranges), 128 tokens generated, 16K context, 12 threads, one
+  run each: [bench/mac_models.sh](bench/mac_models.sh), results in [bench/models](bench/models).
+- **Peak RAM** is the server's peak RSS. llama.cpp loads without mmap so its RSS is what it holds;
+  Gemma 4 E4B's RSS is below its file size (not investigated).
+  Llama 3.1 8B's KV cache is larger (no linear-attention layers), so it needs more RAM than its file.
+- **Busy cores** is the server's CPU time divided by the wall time of the test (12 = all cores busy).
+- Stock llama.cpp cannot read the `PTQ1_0` files (that type is only in PrismML's fork and
+  ik_llama.cpp), so it runs PrismML's `Q2_0` file of the same model. Stock llama.cpp here is build
+  `489b744` (December 2026); the Qwen3.5 9B numbers above are from it and are faster than the
+  PrismML fork used in the quality table.
+
 ## How it works
 
 | | |
@@ -212,7 +245,8 @@ target/release/cpurun27 $M -m eval                                           # K
 | Ternary Bonsai 2.5 27B (`PTQ1_0-mtp.gguf`) | ~7.5 GB | default, MTP head built in |
 | Ternary Bonsai 2 27B (`PTQ1_0.gguf`) | 6.7 GB | works (`bash scripts/get_bonsai.sh 2`); MTP needs a separate head file |
 | Ternary Bonsai 2 9B (`PTQ1_0.gguf`) | 2.5 GB | works, 33–39 tok/s |
-| Ternary Bonsai 2 4B / 2B | | same architecture, not tested yet |
+| Ternary Bonsai 2 4B (`PTQ1_0.gguf`) | 1.5 GB | works, ~68 tok/s; same answers as ik_llama.cpp on test prompts |
+| Ternary Bonsai 2 2B (`PTQ1_0.gguf`) | 0.8 GB | works, ~132 tok/s; same answers as ik_llama.cpp on short prompts, may differ on near-ties |
 
 The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwen3 0.6B–4B
 (safetensors, f32 / Q8 / Q4); that code is still here with its golden tests.

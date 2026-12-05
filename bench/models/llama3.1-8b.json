@@ -1,0 +1,29 @@
+{
+ "name": "llama3.1-8b",
+ "url": "http://127.0.0.1:8110/v1",
+ "model": "models/Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+ "date": "2026-12-06 00:49",
+ "speed": [
+  {
+   "prompt_tokens": 523,
+   "ttft_s": 5.11,
+   "prefill_tok_s": 102.3,
+   "decode_tok_s": 18.4,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1915,
+   "ttft_s": 20.69,
+   "prefill_tok_s": 92.6,
+   "decode_tok_s": 13.97,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 6909,
+ "engine": "upstream",
+ "file": "Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+ "file_gb": 4.92,
+ "cpu_s": 494,
+ "wall_s": 43,
+ "avg_cores": 11.5
+}

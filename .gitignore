@@ -16,6 +16,7 @@ __pycache__/
 # raw benchmark logs (machine-specific; results are summarized in README / docs)
 /bench/mac/
 /bench/compare/*.log
+/bench/models/*.log
 .DS_Store
 # Thai working notes (kept local)
 /docs/STATUS.th.md

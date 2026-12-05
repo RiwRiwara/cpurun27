@@ -1,0 +1,29 @@
+{
+ "name": "llamacpp-bonsai2.5-27b-q2",
+ "url": "http://127.0.0.1:8110/v1",
+ "model": "models/Ternary-Bonsai-2.5-27B-Q2_0.gguf",
+ "date": "2026-12-06 00:45",
+ "speed": [
+  {
+   "prompt_tokens": 520,
+   "ttft_s": 20.88,
+   "prefill_tok_s": 24.9,
+   "decode_tok_s": 6.42,
+   "generated": 128
+  },
+  {
+   "prompt_tokens": 1960,
+   "ttft_s": 80.42,
+   "prefill_tok_s": 24.4,
+   "decode_tok_s": 5.75,
+   "generated": 128
+  }
+ ],
+ "ram_mb": 9252,
+ "engine": "upstream",
+ "file": "Ternary-Bonsai-2.5-27B-Q2_0.gguf",
+ "file_gb": 7.67,
+ "cpu_s": 964,
+ "wall_s": 146,
+ "avg_cores": 6.6
+}
