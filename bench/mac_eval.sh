@@ -5,6 +5,7 @@
 #             (--cache-ram 0: no extra in-RAM prompt cache, which defaults to 8 GB; cpurun27 keeps
 #             saved prompts on disk)
 #   bonsai9   cpurun27 + Ternary Bonsai 2 9B                                ~3 GB
+#   bonsai27-1bit  cpurun27 + 1-bit Bonsai 27B (Q1_0, no MTP head)          ~4.3 GB (not in the default set)
 # Same questions for every backend (eval/compare.py, eval/data/). Results: bench/eval/*.json + summary.md
 # ONLY="bonsai27 qwen9" for a subset, TASKS=mmlu to redo a task (other results are kept),
 # QUICK=1 for a smoke test (a few questions each).
@@ -14,6 +15,7 @@ LLAMA="${LLAMA:-third_party/llama.cpp}"   # bash scripts/get_llama_prism.sh
 B27="${B27:-models/bonsai-2.5-27b-mtp.gguf}"
 Q9="${Q9:-models/Qwen3.5-9B-Q4_K_M.gguf}"       # unsloth/Qwen3.5-9B-GGUF
 B9="${B9:-models/Ternary-Bonsai-2-9B-PTQ1_0.gguf}" # prism-ml/Ternary-Bonsai-2-9B-gguf
+B1="${B1:-models/Bonsai-27B-Q1_0.gguf}"            # prism-ml 1-bit Bonsai 27B
 OUT="${OUT:-bench/eval}"
 mkdir -p "$OUT"
 T=$(sysctl -n hw.ncpu)
@@ -40,6 +42,7 @@ for b in ${ONLY:-bonsai27 qwen9 bonsai9}; do
     qwen9) start qwen9-q4km-llamacpp 8102 "$LLAMA/build/bin/llama-server" -m "$Q9" -ngl 0 -c 16384 -np 1 --cache-ram 0 --jinja --port 8102 -t $T &&
            run qwen9-q4km-llamacpp 8102 ;;
     bonsai9) start bonsai9-cpurun27 8103 target/release/cpurun27 "$B9" -m serve -P 8103 -c 16384 && run bonsai9-cpurun27 8103 ;;
+    bonsai27-1bit) start bonsai27-1bit-cpurun27 8104 target/release/cpurun27 "$B1" -m serve -P 8104 -c 16384 && run bonsai27-1bit-cpurun27 8104 ;;
   esac
 done
 python3 eval/compare.py --report "$OUT"/*.json | tee "$OUT/summary.md"

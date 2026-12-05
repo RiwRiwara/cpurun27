@@ -206,6 +206,38 @@ def task_tools(c):
     return {"n": len(TOOL_CASES), "correct": ok, "acc": round(ok / len(TOOL_CASES), 3), "seconds": round(time.time() - t0)}
 
 
+def task_humaneval(c, n):
+    """HumanEval (OpenAI, 164 problems), pass@1 with greedy decoding, instruction form as in EvalPlus:
+    the model gets the signature and docstring and returns the whole function. Each answer is run with
+    the problem's own tests in a separate python3 -I process (15 s limit) in a temporary directory.
+    The program is: the problem prompt (so helper functions and imports it defines exist), then the
+    model's code (redefines the function), then the tests. An answer cut off at 1024 tokens (no closing
+    code fence) usually fails as a SyntaxError and counts as wrong."""
+    import shutil, subprocess, tempfile
+    items, ok, t0 = load("humaneval.jsonl")[:n], 0, time.time()
+    work = tempfile.mkdtemp(prefix="humaneval-")
+    for i, it in enumerate(items):
+        p = ("Complete the following Python function. Reply with the complete function, including the "
+             "signature and any imports it needs, in a single ```python code block.\n\n```python\n" + it["prompt"] + "```")
+        o = c.chat([{"role": "user", "content": p}], 1024)
+        txt = strip_think(o["content"])
+        blocks = re.findall(r"```(?:python|py)?\s*\n(.*?)```", txt, re.S)
+        code = max(blocks, key=len) if blocks else txt
+        prog = it["prompt"] + "\n\n" + code + "\n\n" + it["test"] + f"\n\ncheck({it['entry']})\n"
+        path = os.path.join(work, f"p{i}.py")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(prog)
+        try:
+            r = subprocess.run([sys.executable, "-I", path], cwd=work, capture_output=True, text=True, timeout=15)
+            good, why = r.returncode == 0, (r.stderr.strip().splitlines() or [""])[-1][:80]
+        except subprocess.TimeoutExpired:
+            good, why = False, "timeout"
+        ok += good
+        print(f"  humaneval {i + 1:3d}/{len(items)} {'ok ' if good else 'BAD'} {it['id']} {'' if good else why}", flush=True)
+    shutil.rmtree(work, ignore_errors=True)
+    return {"n": len(items), "correct": ok, "acc": round(ok / len(items), 3), "seconds": round(time.time() - t0)}
+
+
 # ------------------------------------------------------------------ report
 
 def ci95(r):
@@ -230,7 +262,7 @@ def report(paths):
         print(f"| prefill, prompt #{i + 1} (tok, first token s, tok/s) | " + " | ".join(
             cell(r, lambda r: f"{r['speed'][i]['prompt_tokens']} tok: {r['speed'][i]['ttft_s']} s, {r['speed'][i]['prefill_tok_s']}") for r in rs) + " |")
     print("| decode tok/s (shortest prompt) | " + " | ".join(cell(r, lambda r: str(r["speed"][0]["decode_tok_s"])) for r in rs) + " |")
-    for t in ["gsm8k", "mmlu", "thai", "tools"]:
+    for t in ["gsm8k", "mmlu", "thai", "tools", "humaneval"]:
         print(f"| {t} accuracy (95% CI) | " + " | ".join(cell(r, lambda r: f"{r[t]['acc'] * 100:.0f}% ±{ci95(r[t]):.0f} ({r[t]['correct']}/{r[t]['n']}, {r[t]['seconds']} s)") for r in rs) + " |")
     print("| peak RAM | " + " | ".join(cell(r, lambda r: f"{r['ram_mb']} MB") for r in rs) + " |")
 
@@ -244,6 +276,7 @@ def main():
     ap.add_argument("--n-gsm8k", type=int, default=200)
     ap.add_argument("--n-mmlu", type=int, default=285)
     ap.add_argument("--n-thai", type=int, default=162)
+    ap.add_argument("--n-humaneval", type=int, default=164)
     ap.add_argument("--lengths", default="16,64,256", help="speed prompts, in sections of ~31 tokens")
     ap.add_argument("--pid", type=int, help="server process: record its peak RSS")
     ap.add_argument("--mem", choices=["rss", "footprint"], default="rss",
@@ -291,6 +324,8 @@ def main():
             res["thai"] = task_choice(c, a.n_thai, "thai_onet.jsonl", "abcde", "th")
         elif t == "tools":
             res["tools"] = task_tools(c)
+        elif t == "humaneval":
+            res["humaneval"] = task_humaneval(c, a.n_humaneval)
         if t != "speed" and t in res:
             print(f"== {t}: {res[t]['acc'] * 100:.0f}% ({res[t]['correct']}/{res[t]['n']}) in {res[t]['seconds']} s", flush=True)
         if a.pid:

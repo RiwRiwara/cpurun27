@@ -2,6 +2,7 @@
 """Rebuild the pinned eval question files in eval/data/ from the Hugging Face datasets server.
 
   python3 scripts/build_eval_data.py            # gsm8k 200, mmlu 5 x 57 subjects, thai O-NET (all 162)
+  python3 scripts/build_eval_data.py humaneval  # only HumanEval (all 164)
 
 Deterministic: the first N rows of each test split, so every run (and every backend) gets the same
 questions. Standard library only.
@@ -69,9 +70,18 @@ def thai_onet(n=1000):
     write("thai_onet.jsonl", items)
 
 
+def humaneval():  # all 164 problems: prompt (signature + docstring), test (check function), entry point
+    write("humaneval.jsonl", [{"id": r["task_id"], "prompt": r["prompt"], "test": r["test"], "entry": r["entry_point"]}
+                              for r in rows("openai/openai_humaneval", "openai_humaneval", "test", 164)])
+
+
 if __name__ == "__main__":
     import sys
+    if sys.argv[1:] == ["humaneval"]:
+        humaneval()
+        sys.exit()
     if "--skip-gsm8k" not in sys.argv:
         gsm8k()
     mmlu()
     thai_onet()
+    humaneval()

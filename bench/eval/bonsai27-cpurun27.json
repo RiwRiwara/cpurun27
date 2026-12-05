@@ -2,7 +2,7 @@
  "name": "bonsai27-cpurun27",
  "url": "http://127.0.0.1:8101/v1",
  "model": "bonsai-2.5-27b-mtp",
- "date": "2026-12-06 00:02",
+ "date": "2026-12-06 04:11",
  "speed": [
   {
    "prompt_tokens": 520,
@@ -50,5 +50,11 @@
   "correct": 24,
   "acc": 1.0,
   "seconds": 385
+ },
+ "humaneval": {
+  "n": 164,
+  "correct": 151,
+  "acc": 0.921,
+  "seconds": 2484
  }
 }

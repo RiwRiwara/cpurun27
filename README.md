@@ -135,6 +135,13 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
   needs. "RAM needed" is its own memory plus the file pages it reads. cpurun27 runs straight from the
   mapped file, so its RSS is what it needs.
 - GSM8K answers may use up to 1024 tokens: Bonsai 27B writes long step-by-step answers (~300 tokens).
+- **HumanEval** (OpenAI, 164 Python problems, pass@1, greedy; each answer is run against the
+  problem's own tests): Bonsai 2.5 27B 92% ±4 (151/164), 1-bit Bonsai 27B 87% ±5 (142/164); not run
+  for the other two setups yet. Answers are capped at 1024 tokens: about a third of the failures are
+  answers cut off in the middle of long comments, the rest fail the tests.
+- **1-bit Bonsai 27B** (4.3 GB) on the same questions: GSM8K 94% ±3, MMLU 68% ±5, Thai O-NET 29% ±7,
+  tool calls 22/24. cpurun27's output matches stock llama.cpp on this file (KL 0.0001), so the drop is
+  the model's: 1-bit weights, and a different release (Bonsai 27B, not Bonsai 2.5).
 - llama.cpp is PrismML's fork, which has the ternary kernels, run with `--cache-ram 0`. On the CPU it
   runs fastest with all 12 threads ([thread sweep](bench/compare/llama.cpp-cpu-threads.md): decode
   2.0 tok/s at 2 threads up to 5.8 at 12), which is what the chart uses.
@@ -255,7 +262,7 @@ target/release/cpurun27 $M -m eval                                           # K
 | Ternary Bonsai 2 9B (`PTQ1_0.gguf`) | 2.5 GB | works, 33–39 tok/s |
 | Ternary Bonsai 2 4B (`PTQ1_0.gguf`) | 1.5 GB | works, ~68 tok/s; KL 0.003, top-1 99.5% vs ik_llama.cpp |
 | Ternary Bonsai 2 2B (`PTQ1_0.gguf`) | 0.8 GB | works, ~132 tok/s; KL 0.002, top-1 98.5% vs ik_llama.cpp |
-| 1-bit Bonsai 27B (`Q1_0.gguf`) | 4.3 GB | works, ~18 tok/s (no MTP head); KL 0.0001, top-1 100% vs stock llama.cpp. Own 1-bit kernel: RAM near the 3.8 GB file |
+| 1-bit Bonsai 27B (`Q1_0.gguf`) | 4.3 GB | works, ~18 tok/s (no MTP head); KL 0.0001, top-1 100% vs stock llama.cpp. Own 1-bit kernel: RAM near the 3.8 GB file; GSM8K 94%, MMLU 68%, Thai O-NET 29%, HumanEval 87% (Bonsai 2.5 27B: 94 / 82 / 58 / 92) |
 
 The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwen3 0.6B–4B
 (safetensors, f32 / Q8 / Q4); that code is still here with its golden tests.

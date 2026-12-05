@@ -1,0 +1,37 @@
+{
+ "name": "bonsai27-1bit-cpurun27",
+ "url": "http://127.0.0.1:8104/v1",
+ "model": "Bonsai-27B-Q1_0",
+ "date": "2026-12-06 03:31",
+ "gsm8k": {
+  "n": 200,
+  "correct": 189,
+  "acc": 0.945,
+  "seconds": 2907
+ },
+ "ram_mb": 4302,
+ "mmlu": {
+  "n": 285,
+  "correct": 195,
+  "acc": 0.684,
+  "seconds": 3038
+ },
+ "thai": {
+  "n": 162,
+  "correct": 47,
+  "acc": 0.29,
+  "seconds": 641
+ },
+ "tools": {
+  "n": 24,
+  "correct": 22,
+  "acc": 0.917,
+  "seconds": 274
+ },
+ "humaneval": {
+  "n": 164,
+  "correct": 142,
+  "acc": 0.866,
+  "seconds": 2365
+ }
+}
