@@ -94,7 +94,12 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
   needs. "RAM needed" is its own memory plus the file pages it reads. cpurun27 runs straight from the
   mapped file, so its RSS is what it needs.
 - GSM8K answers may use up to 1024 tokens: Bonsai 27B writes long step-by-step answers (~300 tokens).
-- llama.cpp is PrismML's fork, which has the ternary kernels, run with `--cache-ram 0`.
+- llama.cpp is PrismML's fork, which has the ternary kernels, run with `--cache-ram 0`. On the CPU it
+  runs fastest with all 12 threads ([thread sweep](bench/compare/llama.cpp-cpu-threads.md): decode
+  2.0 tok/s at 2 threads up to 5.8 at 12), which is what the chart uses.
+- No other engine runs this model on the CPU: MLX's CPU backend took 160 s for a first 3-token step
+  and then failed on a Metal timeout; upstream llama.cpp, Ollama and bitnet.cpp cannot read
+  PrismML's ternary format with its Hadamard rotation.
 - **MLX** runs PrismML's [MLX pack](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-mlx-2bit)
   of the same weights (the ternary values stored as 2-bit affine, 8.6 GB with an FP16 vision tower,
   which is dropped for these text-only runs) with its own loader and mlx-vlm, behind a small

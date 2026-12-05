@@ -9,7 +9,7 @@ and mlx-vlm's stream_generate, as in the pack's README. Text only: the vision to
 loading. Greedy (temperature 0), thinking off, one request at a time, no prompt cache.
 """
 import argparse, json, re, sys, time, threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 
@@ -53,7 +53,8 @@ def main():
     from vision_artifact import load_vl_model
 
     if a.cpu:  # mlx-vlm sets a Metal wired-memory limit, which has no meaning on the CPU
-        import contextlib, mlx_vlm.generate.dispatch as dispatch
+        import contextlib, importlib
+        dispatch = importlib.import_module("mlx_vlm.generate.dispatch")
         dispatch.wired_limit = lambda *args, **kw: contextlib.nullcontext()
     t0 = time.time()
     model, processor, _ = load_vl_model(pack)
@@ -133,7 +134,7 @@ def main():
                               "message": msg, "finish_reason": "tool_calls" if calls else last.finish_reason or "stop"}]})
 
     print(f"serving on http://127.0.0.1:{a.port}/v1", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
+    HTTPServer(("127.0.0.1", a.port), H).serve_forever()  # one thread: MLX's default device is per thread
 
 
 if __name__ == "__main__":
