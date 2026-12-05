@@ -2,31 +2,31 @@
  "name": "bonsai27-cpurun27",
  "url": "http://127.0.0.1:8101/v1",
  "model": "bonsai-2.5-27b-mtp",
- "date": "2026-12-05 11:55",
+ "date": "2026-12-06 00:02",
  "speed": [
   {
    "prompt_tokens": 520,
-   "ttft_s": 10.69,
-   "prefill_tok_s": 48.7,
-   "decode_tok_s": 15.77,
+   "ttft_s": 8.64,
+   "prefill_tok_s": 60.2,
+   "decode_tok_s": 17.36,
    "generated": 128
   },
   {
    "prompt_tokens": 1960,
-   "ttft_s": 41.12,
-   "prefill_tok_s": 47.7,
-   "decode_tok_s": 14.47,
+   "ttft_s": 35.0,
+   "prefill_tok_s": 56.0,
+   "decode_tok_s": 16.85,
    "generated": 128
   },
   {
    "prompt_tokens": 7876,
-   "ttft_s": 178.44,
-   "prefill_tok_s": 44.1,
-   "decode_tok_s": 13.05,
+   "ttft_s": 162.85,
+   "prefill_tok_s": 48.4,
+   "decode_tok_s": 14.78,
    "generated": 128
   }
  ],
- "ram_mb": 7498,
+ "ram_mb": 7425,
  "gsm8k": {
   "n": 200,
   "correct": 189,

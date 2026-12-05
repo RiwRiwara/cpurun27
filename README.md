@@ -16,14 +16,14 @@ OpenAI-compatible server, a chat page, tool calls, thinking mode and a prompt ca
 <p align="center"><img src="docs/img/race.gif" alt="The same prompt answered by cpurun27 on the CPU, llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU, replayed together" width="820"></p>
 <p align="center"><sub>Each engine ran alone on the same Mac with the same weights; the recordings are replayed together in real time.<br>On this prompt cpurun27 on the CPU finishes together with llama.cpp and MLX on the GPU, and all four write the same answer, word for word.</sub></p>
 
-- **~2.6x faster than llama.cpp on the CPU** with the same model file (13.9 vs 5.3 tok/s), in less
-  memory (7.2 vs 8.0 GB).
-- **Close to the GPU engines** without using the GPU: 95% of MLX (13.9 vs 14.6 tok/s) and 80% of
+- **~3x faster than llama.cpp on the CPU** with the same model file (15.8 vs 5.3 tok/s), in less
+  memory (7.3 vs 8.0 GB).
+- **Level with the GPU engines** without using the GPU: a little faster than MLX (15.8 vs 14.6 tok/s) and 91% of
   llama.cpp on the Metal GPU (17.4 tok/s), in less memory than both. Prompt processing is where the
-  GPU stays far ahead (46 vs 220–290 tok/s).
+  GPU stays far ahead (48–59 vs 220–290 tok/s).
 - **Same answers as llama.cpp:** next-token distributions match (KL 0.0007–0.0009, top-1 agreement
   99.6–100%).
-- **Sized for 8 GB Macs:** 7.2–7.5 GB peak with a 16K context. Not yet tried on an 8 GB machine.
+- **Sized for 8 GB Macs:** 7.3–7.5 GB peak with a 16K context. Not yet tried on an 8 GB machine.
 
 <p align="center"><img src="docs/img/engine.svg" alt="Bonsai 27B decode speed, prompt processing and peak memory: cpurun27 on the CPU against llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU" width="820"></p>
 
@@ -67,8 +67,8 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
 
 | | |
 |---|---|
-| **Bonsai 27B ≈ Qwen3.5-9B Q4 in quality** | Every difference is inside the 95% interval. Bonsai 27B decodes 10–25% faster (more at long context), processes prompts at about half the speed and needs ~1.7 GB more RAM. |
-| **Bonsai 9B is the light mode** | 2.5 GB, ~3x faster decode and ~1.7x faster prompt processing than the 4-bit 9B, same GSM8K and tool-call scores, lower MMLU and Thai. |
+| **Bonsai 27B ≈ Qwen3.5-9B Q4 in quality** | Every difference is inside the 95% interval. Bonsai 27B decodes 25–40% faster (more at long context), processes prompts at about two thirds the speed and needs ~1.6 GB more RAM. |
+| **Bonsai 9B is the light mode** | 2.4 GB, ~3x faster decode and ~1.7–1.9x faster prompt processing than the 4-bit 9B, same GSM8K and tool-call scores, lower MMLU and Thai. |
 
 <details>
 <summary>All numbers, and how they were measured</summary>
@@ -81,11 +81,11 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
 | MMLU (285, 57 subjects) | 82% ±4 | 81% ±5 | 70% ±5 |
 | Thai O-NET (162) | 58% ±8 | 60% ±7 | 44% ±8 |
 | tool calls (24, English + Thai) | 24/24 | 23/24 | 23/24 |
-| decode, 0.5K / 2K / 8K prompt (tok/s) | 15.8 / 14.5 / 13.1 | 13.7 / 13.1 / 10.6 | 38.9 / 36.2 / 32.5 |
-| prompt processing (tok/s) | 44–49 | 79–90 | 138–160 |
-| first token after an 8K prompt | 178 s | 100 s | 57 s |
-| RAM needed | 7.5 GB | 5.8 GB | 2.5 GB |
-| RSS reported by the OS | 7.5 GB | 10.2 GB | 2.5 GB |
+| decode, 0.5K / 2K / 8K prompt (tok/s) | 17.4 / 16.9 / 14.8 | 13.7 / 13.1 / 10.6 | 42.9 / 42.5 / 30.5 |
+| prompt processing (tok/s) | 48–60 | 79–90 | 134–174 |
+| first token after an 8K prompt | 163 s | 100 s | 59 s |
+| RAM needed | 7.4 GB | 5.8 GB | 2.4 GB |
+| RSS reported by the OS | 7.4 GB | 10.2 GB | 2.4 GB |
 
 - Apple M6, 24 GB, 12 threads, December 2026. Temperature 0, thinking off, same questions for all
   three ([eval/data](eval/data/README.md)). ± is the 95% Wilson interval.

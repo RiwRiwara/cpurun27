@@ -2,31 +2,31 @@
  "name": "cpurun27-cpu",
  "url": "http://127.0.0.1:8091/v1",
  "model": "bonsai-2.5-27b-mtp",
- "date": "2026-12-05 16:58",
+ "date": "2026-12-05 23:58",
  "speed": [
   {
    "prompt_tokens": 520,
-   "ttft_s": 10.0,
-   "prefill_tok_s": 52.0,
-   "decode_tok_s": 13.75,
+   "ttft_s": 8.79,
+   "prefill_tok_s": 59.2,
+   "decode_tok_s": 17.69,
    "generated": 128
   },
   {
    "prompt_tokens": 1960,
-   "ttft_s": 42.66,
-   "prefill_tok_s": 45.9,
-   "decode_tok_s": 13.95,
+   "ttft_s": 36.4,
+   "prefill_tok_s": 53.9,
+   "decode_tok_s": 15.79,
    "generated": 128
   },
   {
    "prompt_tokens": 7876,
-   "ttft_s": 171.53,
-   "prefill_tok_s": 45.9,
-   "decode_tok_s": 15.86,
+   "ttft_s": 165.13,
+   "prefill_tok_s": 47.7,
+   "decode_tok_s": 14.37,
    "generated": 128
   }
  ],
- "ram_mb": 7202,
+ "ram_mb": 7283,
  "gsm8k": {
   "n": 15,
   "correct": 12,
