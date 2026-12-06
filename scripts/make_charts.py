@@ -253,8 +253,8 @@ def main():
            # next-token match against llama.cpp: `-m eval` KL checks (README, "Same answers as llama.cpp")
            ("99.6%+", "same output as llama.cpp",
             "next-token agreement on both", "27B builds (KL 0.0001-0.0009)"),
-           (f"{b1['ram_mb'] / 1000:.1f} GB", "for a 27B model",
-            "1-bit Bonsai 27B, fits an", f"8 GB Mac (ternary: {load('bench/models/cpurun27-bonsai2.5-27b.json')['ram_mb'] / 1000:.1f} GB)"),
+           (f"{b1['ram_mb'] / 1000:.1f} GB", "RAM to run a 27B model",
+            "1-bit Bonsai 27B, runs on an", f"8 GB Mac (ternary: {load('bench/models/cpurun27-bonsai2.5-27b.json')['ram_mb'] / 1000:.1f} GB RAM)"),
            (f"{he:.0f}%", "on HumanEval (code)",
             f"Bonsai 2.5 27B. MMLU {b27['mmlu']['acc'] * 100:.0f}%,", f"GSM8K {b27['gsm8k']['acc'] * 100:.0f}%, tool calls {b27['tools']['correct']}/{b27['tools']['n']}")],
           os.path.join(OUT, "highlights.svg"), "cpurun27 highlights")
