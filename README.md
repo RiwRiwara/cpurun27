@@ -3,7 +3,7 @@
 **27B language models on the CPU of a Mac. No GPU, 4.3 to 7.2 GB of RAM.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-![Platform: Apple Silicon](https://img.shields.io/badge/platform-Apple%20Silicon-lightgrey)
+![Platform: Apple Silicon, Linux arm64](https://img.shields.io/badge/platform-Apple%20Silicon%20%7C%20Linux%20arm64-lightgrey)
 ![CPU only](https://img.shields.io/badge/GPU-not%20needed-success)
 ![Rust](https://img.shields.io/badge/rust-stable-orange)
 ![OpenAI-compatible API](https://img.shields.io/badge/API-OpenAI--compatible-6e40c9)
@@ -341,7 +341,11 @@ The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwe
 
 ## Limits
 
-- Apple Silicon only (NEON + i8mm). Other CPUs would need their own kernels.
+- Fast on 64-bit Arm with NEON (+ i8mm for prompt processing): Apple Silicon, and Linux on Arm,
+  checked in a Docker arm64 container on the same Mac (Bonsai 2B: KL 0.0022 against llama.cpp, decode
+  122 tok/s). SME2 prompt processing is used on macOS only.
+- x86-64 (Linux) builds and gives the same results (KL 0.0022 under emulation) but has no SIMD
+  kernels yet: it runs portable code and is slow.
 - One request at a time.
 - Prompt processing on the CPU is ~5–6x slower than llama.cpp or MLX on the GPU: a 12K-token prompt takes ~5
   minutes the first time. The prompt cache makes repeats fast.

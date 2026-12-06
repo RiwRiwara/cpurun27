@@ -375,9 +375,16 @@ pub fn matmul_tok(mats: &[(&[u8], usize)], cols: usize, tables: &[u8], tsize: us
                             groups_neon8_tok::<$G, $T>(groups, tabs, xsp, nb, op)
                         };
                         #[cfg(not(target_arch = "aarch64"))]
-                        {
-                            let _ = (groups, tabs, xsp, op);
-                            unimplemented!("batched TL kernel needs aarch64")
+                        for (k, grp) in groups.iter().enumerate() {
+                            for u in 0..$T {
+                                // SAFETY: tables/scales of token t0+u (nb blocks); output row block as above
+                                unsafe {
+                                    let tab = std::slice::from_raw_parts(tabs[u], tsize);
+                                    let x = std::slice::from_raw_parts(xsp[u], nb);
+                                    let o = std::slice::from_raw_parts_mut(op[u].add(k * ROWS), ROWS);
+                                    group_tab_ref(grp, tab, x, nb, o);
+                                }
+                            }
                         }
                     }};
                 }
@@ -424,6 +431,29 @@ pub fn group_ref(packed: &[u8], x: &XQ, nb: usize, out: &mut [f32; ROWS]) {
             let d = crate::gguf::f16_to_f32(u16::from_le_bytes([ob[SCALE_OFF + 2 * r], ob[SCALE_OFF + 2 * r + 1]]));
             out[r] += s as f32 * d * x.s[b];
         }
+    }
+}
+
+/// Portable form of the int8-table kernel (non-ARM builds): one 16-row group against one token's
+/// tables (`table8_block` layout) and per-block scales; out[r] = row r of the product.
+#[cfg_attr(all(not(test), target_arch = "aarch64"), allow(dead_code))]
+pub fn group_tab_ref(packed: &[u8], tab: &[u8], xs: &[f32], nb: usize, out: &mut [f32]) {
+    for (r, o) in out[..ROWS].iter_mut().enumerate() {
+        let mut acc = 0f32;
+        for b in 0..nb {
+            let ob = &packed[b * BLOCK_BYTES..(b + 1) * BLOCK_BYTES];
+            let tb = &tab[b * TRIPLES * TABLE8_BYTES..(b + 1) * TRIPLES * TABLE8_BYTES];
+            let mut s = 0i32;
+            for t in 0..TRIPLES {
+                let byte = ob[(t / 2) * 16 + r];
+                let c = (if t % 2 == 0 { byte & 15 } else { byte >> 4 }) as usize;
+                let neg = ((ob[SIGN_OFF + (t / 8) * 16 + r] >> (t % 8)) & 1) as usize;
+                s += tb[t * TABLE8_BYTES + 16 * neg + c] as i8 as i32;
+            }
+            let d = crate::gguf::f16_to_f32(u16::from_le_bytes([ob[SCALE_OFF + 2 * r], ob[SCALE_OFF + 2 * r + 1]]));
+            acc += s as f32 * d * xs[b];
+        }
+        *o = acc;
     }
 }
 
@@ -637,6 +667,17 @@ pub(crate) mod tests {
             matmul_tok(&[(&packed[..], rows)], cols, &tables, tsize, &xs, nt, &mut [&mut got[..]]);
             for i in 0..nt * rows {
                 assert_eq!(got[i].to_bits(), want[i].to_bits(), "nt {nt} index {i}: {} vs {}", got[i], want[i]);
+            }
+            // the portable kernel (non-ARM builds) gives the same sums
+            for t in 0..nt {
+                for g in 0..rows / ROWS {
+                    let mut o = [0f32; ROWS];
+                    group_tab_ref(&packed[g * nb * BLOCK_BYTES..(g + 1) * nb * BLOCK_BYTES], &tables[t * tsize..(t + 1) * tsize], &xs[t * nb..(t + 1) * nb], nb, &mut o);
+                    for r in 0..ROWS {
+                        let w = got[t * rows + g * ROWS + r];
+                        assert!((o[r] - w).abs() <= 1e-5 * w.abs().max(1.0), "portable nt {nt} t {t} row {}: {} vs {w}", g * ROWS + r, o[r]);
+                    }
+                }
             }
         }
     }
