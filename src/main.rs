@@ -256,6 +256,8 @@ fn main() {
         "gen" if is_gguf(checkpoint) => return gen_q35(checkpoint, &prompt, steps, draft_path.as_deref(), spec_k),
         "run" if is_gguf(checkpoint) => return run_q35(checkpoint, &prompt, steps),
         "batch" if is_gguf(checkpoint) => return check_q35_batch(checkpoint, &prompt),
+        "bspeed" if is_gguf(checkpoint) => return batch_speed(checkpoint),
+        "multi" if is_gguf(checkpoint) => return check_multi(checkpoint),
         "specbench" if is_gguf(checkpoint) => return spec_bench(checkpoint, draft_path.as_deref()),
         "template" => {
             // debug: render a chat request (JSON in -i) with the Qwen3.5 template
@@ -1194,6 +1196,92 @@ fn check_q35_batch(checkpoint: &str, prompt: &str) {
     let pass = ok1 && ok2 && ok3;
     println!("{}", if pass { "PASS" } else { "FAIL" });
     if !pass {
+        std::process::exit(1);
+    }
+}
+
+/// Ceiling for serving several requests at once: one pass over the weights for nt tokens
+/// (deferred forward_batch at a short context, then discarded), tokens per second against nt.
+fn batch_speed(checkpoint: &str) {
+    let mut m = open_q35(checkpoint);
+    let ids: Vec<usize> = (0..128).map(|i| 1000 + 37 * i).collect();
+    m.prefill(&ids, 0);
+    let mut base = 0.0;
+    for nt in std::env::var("BSPEED_NT").ok().map(|v| v.split(",").filter_map(|x| x.parse().ok()).collect::<Vec<usize>>()).unwrap_or(vec![1usize, 2, 4, 6, 8, 12, 16]) {
+        let toks = &ids[..nt];
+        m.forward_batch(toks, ids.len(), true, false);
+        m.commit(0); // warm
+        let reps = 6;
+        let t = Instant::now();
+        for _ in 0..reps {
+            m.forward_batch(toks, ids.len(), true, false);
+            m.commit(0);
+        }
+        let s = t.elapsed().as_secs_f64() / reps as f64;
+        let tps = nt as f64 / s;
+        if nt == 1 {
+            base = tps;
+        }
+        println!("nt {nt:>2}: {:>6.1} ms per pass, {tps:>6.1} tok/s ({:.2}x one token)", s * 1e3, tps / base);
+    }
+}
+
+/// Several sequences in one forward_multi step give exactly the logits of each sequence stepped
+/// alone, and their states advance the same (checked over a few steps).
+fn check_multi(checkpoint: &str) {
+    let mut m = open_q35(checkpoint);
+    let v = m.cfg.vocab;
+    let prompts: Vec<Vec<usize>> = vec![
+        (0..40).map(|i| 1000 + 37 * i).collect(),
+        (0..7).map(|i| 5000 + 11 * i).collect(),
+        (0..90).map(|i| 300 + 101 * i).collect(),
+    ];
+    let steps = 5;
+    let bits = |x: &[f32]| x.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+    // reference: each sequence alone, greedy
+    let mut want: Vec<Vec<Vec<u32>>> = Vec::new();
+    let mut toks: Vec<Vec<usize>> = Vec::new();
+    for p in &prompts {
+        let mut st = m.new_state();
+        m.swap_state(&mut st);
+        let mut l = m.prefill(p, 0).to_vec();
+        let (mut w, mut tk) = (Vec::new(), Vec::new());
+        for s in 0..steps {
+            let t = argmax(&l);
+            tk.push(t);
+            l = m.forward(t, p.len() + s).to_vec();
+            w.push(bits(&l));
+        }
+        m.swap_state(&mut st);
+        want.push(w);
+        toks.push(tk);
+    }
+    // all three at once
+    let mut states: Vec<qwen35::SeqState> = prompts.iter().map(|_| m.new_state()).collect();
+    for (p, st) in prompts.iter().zip(states.iter_mut()) {
+        m.swap_state(st);
+        m.prefill(p, 0);
+        m.swap_state(st);
+    }
+    let mut ok = true;
+    let t0 = Instant::now();
+    for s in 0..steps {
+        let tk: Vec<usize> = toks.iter().map(|t| t[s]).collect();
+        let pos: Vec<usize> = prompts.iter().map(|p| p.len() + s).collect();
+        let mut refs: Vec<&mut qwen35::SeqState> = states.iter_mut().collect();
+        m.forward_multi(&tk, &pos, &mut refs);
+        let got = m.batch_logits();
+        for i in 0..prompts.len() {
+            let same = bits(&got[i * v..(i + 1) * v]) == want[i][s];
+            if !same {
+                let d = got[i * v..(i + 1) * v].iter().zip(&want[i][s]).map(|(a, b)| (a - f32::from_bits(*b)).abs()).fold(0f32, f32::max);
+                println!("step {s} sequence {i}: differs (max |d| {d:.2e})");
+            }
+            ok &= same;
+        }
+    }
+    println!("{} sequences x {steps} steps in {:.2} s: {}", prompts.len(), t0.elapsed().as_secs_f64(), if ok { "PASS (bit-identical)" } else { "FAIL" });
+    if !ok {
         std::process::exit(1);
     }
 }

@@ -324,6 +324,7 @@ target/release/cpurun27 $M -m eval                                           # K
 | `CPURUN_MTP=0` | do not load the built-in MTP head (saves ~0.3 GB) |
 | `CPURUN_MTP_Q=q8` | int8 MTP head instead of 4-bit (+0.2 GB) |
 | `CPURUN_STATE=0`, `CPURUN_STATE_DIR`, `CPURUN_STATE_GB` | prompt states on disk (default `~/.cpurun27/state`, 8 GB) |
+| `CPURUN_PARALLEL=4` | requests served at once (1 = one at a time, queued); ~0.2–0.4 GB more RAM per extra request for 27B |
 | `CPURUN_KV=f16` | f16 K/V cache instead of int8 |
 | `CPURUN_ATTN_DEC=0` | previous decode attention path |
 | `CPURUN_B1_SPLIT=0` | 1-bit models: faster int8 input (~+30% decode, KL 0.004 instead of 0.0001) |
@@ -351,6 +352,7 @@ The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwe
 | `cargo test --release` | unit tests: kernels against reference math, batched = token by token, attention modes |
 | `bench/mac_27b.sh` | tokenizer and KL against llama.cpp, generation, server tests (needs `scripts/get_llama_prism.sh`) |
 | `bench/mac_spec_server.sh` | speculation on vs off: identical replies, speedup |
+| `bench/mac_parallel.sh` | several requests at once: identical replies, total speed, an agent's side request; `-m multi`: forward_multi bit-identical to one sequence at a time; `-m bspeed`: tokens per weight pass |
 | `bench/mac_long_decode.sh` | decode speed at a 12K-token context |
 | `bench/mac_compare.sh` | same model against llama.cpp on the CPU and the GPU (chart at the top); `ONLY=mlx` for MLX after `bench/mlx/setup.sh` |
 | `bench/race/` | the side-by-side recording at the top: `record.py` per engine, then `render.mjs` |
@@ -367,7 +369,10 @@ The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwe
   llama.cpp, decode 47 tok/s instead of 5.8 with the portable code. Not measured on a real x86
   machine yet. No int8 GEMM for prompt processing on x86 (it uses the decode kernel, 8 tokens at a
   time), and the 1-bit kernel runs portable code there.
-- One request at a time.
+- Up to 4 requests at once (`CPURUN_PARALLEL`). Each step then reads the weights once for all of
+  them: 4 requests on the M6 gave 1.4–1.75x the total tokens per second of one at a time (27B; 1.6x
+  for 9B), with identical greedy answers, while each request runs slower. A request reads its
+  prompt while the others wait, and speculation (MTP) runs only while a request is alone.
 - Prompt processing on the CPU is ~5–6x slower than llama.cpp or MLX on the GPU: a 12K-token prompt takes ~5
   minutes the first time. The prompt cache makes repeats fast.
 - Speculation helps most on predictable text (code, reasoning) and little on free-form Thai.

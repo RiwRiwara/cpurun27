@@ -874,7 +874,7 @@ fn gemm_min() -> usize {
         if std::env::var("CPURUN_GEMM").is_ok_and(|v| v == "0") {
             return usize::MAX;
         }
-        std::env::var("CPURUN_GEMM_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(16)
+        std::env::var("CPURUN_GEMM_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(24)
     })
 }
 
@@ -983,6 +983,12 @@ impl KvBuf {
     }
     pub fn bytes(&self) -> usize {
         self.f16.len() * 2 + self.q.len() + self.s.len() * 4
+    }
+    pub fn len(&self) -> usize {
+        self.f16.len().max(self.q.len())
+    }
+    pub fn is_q8(&self) -> bool {
+        !self.q.is_empty() || self.f16.is_empty()
     }
     /// Write one row (a multiple of KV_GROUP values) at element offset `off`.
     pub fn store(&mut self, off: usize, row: &[f32]) {
@@ -1239,6 +1245,23 @@ const STATE_MAGIC: &[u8; 8] = b"RIWSTAT1";
 pub struct Snapshot {
     pub conv: Vec<f32>,
     pub ssm: Vec<f32>,
+}
+
+/// Everything one sequence keeps between steps: attention K/V and the recurrent (DeltaNet) states.
+/// The model holds one live; the server keeps more (one per concurrent request) and swaps them in
+/// (`swap_state`, pointer swaps) or hands them to `forward_multi`.
+pub struct SeqState {
+    kcache: KvBuf,
+    vcache: KvBuf,
+    conv_state: Vec<f32>,
+    ssm: Vec<f32>,
+}
+
+impl SeqState {
+    /// Placeholder with no buffers (what a context holds while its state is live in the model).
+    pub fn empty() -> Self {
+        SeqState { kcache: KvBuf::with(0, true), vcache: KvBuf::with(0, true), conv_state: Vec::new(), ssm: Vec::new() }
+    }
 }
 
 // ---------------------------------------------------------------- TL cache
@@ -2050,6 +2073,32 @@ impl Qwen35 {
         }
     }
 
+    /// A fresh sequence state the size of the live one (buffers take RAM only as they fill).
+    pub fn new_state(&self) -> SeqState {
+        SeqState {
+            kcache: KvBuf::with(self.kcache.len(), self.kcache.is_q8()),
+            vcache: KvBuf::with(self.vcache.len(), self.vcache.is_q8()),
+            conv_state: vec![0.0; self.conv_state.len()],
+            ssm: vec![0.0; self.ssm.len()],
+        }
+    }
+
+    /// Exchange the live sequence state with `s`.
+    pub fn swap_state(&mut self, s: &mut SeqState) {
+        std::mem::swap(&mut self.kcache, &mut s.kcache);
+        std::mem::swap(&mut self.vcache, &mut s.vcache);
+        std::mem::swap(&mut self.conv_state, &mut s.conv_state);
+        std::mem::swap(&mut self.ssm, &mut s.ssm);
+    }
+
+    /// One step for several sequences at once: token t at position pos[t] of the sequence whose
+    /// state is states[t]. The weights are read once for all of them; attention and the recurrence
+    /// use each token's own state. Logits of every token: `batch_logits()` (nt x vocab).
+    pub fn forward_multi(&mut self, tokens: &[usize], pos: &[usize], states: &mut [&mut SeqState]) {
+        assert!(tokens.len() == pos.len() && pos.len() == states.len() && !tokens.is_empty());
+        self.forward_inner(tokens, 0, false, true, Some((pos, states)));
+    }
+
     pub fn forward(&mut self, token: usize, pos: usize) -> &mut [f32] {
         self.forward_batch(&[token], pos, false, false);
         let v = self.cfg.vocab;
@@ -2715,9 +2764,13 @@ impl Qwen35 {
     /// verify keeps only the accepted prefix). Attention K/V rows past the kept prefix are simply
     /// overwritten later.
     pub fn forward_batch(&mut self, tokens: &[usize], pos0: usize, defer: bool, all_logits: bool) {
+        self.forward_inner(tokens, pos0, defer, all_logits, None);
+    }
+
+    fn forward_inner(&mut self, tokens: &[usize], pos0: usize, defer: bool, all_logits: bool, mut multi: Option<(&[usize], &mut [&mut SeqState])>) {
         let t_all = std::time::Instant::now();
         let nt = tokens.len();
-        if pos0 == 0 {
+        if pos0 == 0 && multi.is_none() {
             self.reset();
         }
         let (dim, hid, eps) = (self.cfg.dim, self.cfg.hidden, self.cfg.eps);
@@ -2758,9 +2811,13 @@ impl Qwen35 {
         for ly in layers.iter() {
             norm_all(&mut h, &x, &ly.attn_norm);
             match &ly.mixer {
-                Mixer::Full { wq, wk, wv, wo, q_norm, k_norm, slot } => self.full_attn_b(wq, wk, wv, wo, q_norm, k_norm, *slot, &h, &mut o, pos0, nt),
+                Mixer::Full { wq, wk, wv, wo, q_norm, k_norm, slot } => {
+                    let m = multi.as_mut().map(|(p, st)| (*p, &mut **st));
+                    self.full_attn_b(wq, wk, wv, wo, q_norm, k_norm, *slot, &h, &mut o, pos0, nt, m)
+                }
                 Mixer::Linear { wqkv, wz, wb, wa, a, dt, conv, norm, wout, slot } => {
-                    self.gdn_b(wqkv, wz, wb, wa, a, dt, conv, norm, wout, *slot, &h, &mut o, nt, defer)
+                    let m = multi.as_mut().map(|(_, st)| &mut **st);
+                    self.gdn_b(wqkv, wz, wb, wa, a, dt, conv, norm, wout, *slot, &h, &mut o, nt, defer, m)
                 }
             }
             add_all(&mut x, &o);
@@ -2816,7 +2873,9 @@ impl Qwen35 {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn full_attn_b(&mut self, wq: &Mat, wk: &Mat, wv: &Mat, wo: &Mat, q_norm: &[f32], k_norm: &[f32], slot: usize, h: &[f32], o: &mut [f32], pos0: usize, nt: usize) {
+    #[allow(clippy::too_many_arguments)]
+    fn full_attn_b(&mut self, wq: &Mat, wk: &Mat, wv: &Mat, wo: &Mat, q_norm: &[f32], k_norm: &[f32], slot: usize, h: &[f32], o: &mut [f32], pos0: usize, nt: usize,
+                   mut multi: Option<(&[usize], &mut [&mut SeqState])>) {
         let c = &self.cfg;
         let (nh, nkv, hd, eps, seq) = (c.n_heads, c.n_kv_heads, c.head_dim, c.eps, c.seq_len);
         let kv_dim = nkv * hd;
@@ -2831,8 +2890,12 @@ impl Qwen35 {
         let mut tmp = vec![0f32; hd];
         let half = n_rot / 2;
         let base = slot * seq * kv_dim;
+        let mut att = vec![0f32; nt * nh * hd];
         for t in 0..nt {
-            let pos = pos0 + t;
+            let pos = match &multi {
+                Some((p, _)) => p[t],
+                None => pos0 + t,
+            };
             let (qt, gt) = (&mut q[t * nh * hd..(t + 1) * nh * hd], &mut gate[t * nh * hd..(t + 1) * nh * hd]);
             let qgt = &qg[t * qd..(t + 1) * qd];
             for hh in 0..nh {
@@ -2858,15 +2921,30 @@ impl Qwen35 {
                     hv[i + half] = a * sn + b * cs;
                 }
             }
+            if let Some((_, st)) = multi.as_mut() {
+                // this token's own sequence: its K/V row, then attention over its cache
+                self.swap_state(st[t]);
+                self.kcache.store(base + pos * kv_dim, kt);
+                self.vcache.store(base + pos * kv_dim, &v[t * kv_dim..(t + 1) * kv_dim]);
+                let kc = self.kcache.view(base, seq * kv_dim);
+                let vc = self.vcache.view(base, seq * kv_dim);
+                let ta = std::time::Instant::now();
+                let r = t * nh * hd..(t + 1) * nh * hd;
+                attention(&q[r.clone()], kc, vc, &mut att[r], AttnShape { nt: 1, nh, nkv, hd, kv_dim, pos0: pos }, attn_mode(1));
+                self.prof_attn += ta.elapsed().as_secs_f64();
+                self.swap_state(st[t]);
+                continue;
+            }
             self.kcache.store(base + pos * kv_dim, kt);
             self.vcache.store(base + pos * kv_dim, &v[t * kv_dim..(t + 1) * kv_dim]);
         }
-        let kc = self.kcache.view(base, seq * kv_dim);
-        let vc = self.vcache.view(base, seq * kv_dim);
-        let mut att = vec![0f32; nt * nh * hd];
-        let ta = std::time::Instant::now();
-        attention(&q, kc, vc, &mut att, AttnShape { nt, nh, nkv, hd, kv_dim, pos0 }, attn_mode(nt));
-        self.prof_attn += ta.elapsed().as_secs_f64();
+        if multi.is_none() {
+            let kc = self.kcache.view(base, seq * kv_dim);
+            let vc = self.vcache.view(base, seq * kv_dim);
+            let ta = std::time::Instant::now();
+            attention(&q, kc, vc, &mut att, AttnShape { nt, nh, nkv, hd, kv_dim, pos0 }, attn_mode(nt));
+            self.prof_attn += ta.elapsed().as_secs_f64();
+        }
         for (av, &gv) in att.iter_mut().zip(&gate) {
             *av *= 1.0 / (1.0 + (-gv).exp());
         }
@@ -2963,7 +3041,8 @@ impl Qwen35 {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn gdn_b(&mut self, wqkv: &Mat, wz: &Mat, wb: &Mat, wa: &Mat, a: &[f32], dt: &[f32], conv: &[f32], norm: &[f32], wout: &Mat, slot: usize, h: &[f32], o: &mut [f32], nt: usize, defer: bool) {
+    fn gdn_b(&mut self, wqkv: &Mat, wz: &Mat, wb: &Mat, wa: &Mat, a: &[f32], dt: &[f32], conv: &[f32], norm: &[f32], wout: &Mat, slot: usize, h: &[f32], o: &mut [f32], nt: usize, defer: bool,
+             multi: Option<&mut [&mut SeqState]>) {
         let (nv, dv, eps, dim) = (self.cfg.nv, self.cfg.dv, self.cfg.eps, self.cfg.dim);
         let ch = self.cfg.conv_ch();
         let mut mixed = vec![0f32; nt * ch];
@@ -3000,7 +3079,18 @@ impl Qwen35 {
         }
         let mut core = vec![0f32; nt * nv * dv];
         let tr = std::time::Instant::now();
-        self.recur(a, dt, conv, slot, &mixed, &alpha, &beta, nt, defer, &mut core);
+        if let Some(st) = multi {
+            // one step of each token's own sequence
+            let ch = self.cfg.conv_ch();
+            for (t, sq) in st.iter_mut().enumerate() {
+                self.swap_state(sq);
+                self.recur(a, dt, conv, slot, &mixed[t * ch..(t + 1) * ch], &alpha[t * nv..(t + 1) * nv], &beta[t * nv..(t + 1) * nv], 1, false,
+                           &mut core[t * nv * dv..(t + 1) * nv * dv]);
+                self.swap_state(sq);
+            }
+        } else {
+            self.recur(a, dt, conv, slot, &mixed, &alpha, &beta, nt, defer, &mut core);
+        }
         self.prof_recur += tr.elapsed().as_secs_f64();
         if defer {
             let p = self.pending.as_mut().unwrap();

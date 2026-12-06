@@ -176,4 +176,41 @@ impl Codec {
             }
         }
     }
+
+    /// Detokenizer state of its own (one per concurrent request), started like `start`.
+    pub fn detok(&self, first: usize) -> Detok {
+        let mut d = Detok { ids: vec![first as u32], printed: 0, prev: first };
+        if let Codec::Hf { tok, .. } = self {
+            d.printed = tok.decode(&d.ids, false).unwrap_or_default().len();
+        }
+        d
+    }
+
+    /// `push` with the state in `d`.
+    pub fn piece(&self, d: &mut Detok, token: usize) -> Vec<u8> {
+        match self {
+            Codec::Llama2 { tok, .. } => {
+                let piece = tok.decode(d.prev, token);
+                d.prev = token;
+                piece
+            }
+            Codec::Hf { tok, .. } => {
+                d.ids.push(token as u32);
+                let text = tok.decode(&d.ids, false).unwrap_or_default();
+                if text.ends_with('\u{FFFD}') || text.len() < d.printed {
+                    return Vec::new();
+                }
+                let new = text.as_bytes()[d.printed..].to_vec();
+                d.printed = text.len();
+                new
+            }
+        }
+    }
+}
+
+/// Per-request detokenizer state (see `Codec::detok`).
+pub struct Detok {
+    ids: Vec<u32>,
+    printed: usize,
+    prev: usize,
 }

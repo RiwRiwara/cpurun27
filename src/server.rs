@@ -65,8 +65,30 @@ pub struct Engine {
     /// prompt whose end state (self.snap) should be written to the store once the reply is out
     pending: Option<Vec<usize>>,
     im_start: Option<usize>,
-    /// (accepted, drafted, rounds) of the last speculative request, for the log
-    spec_last: Option<(usize, usize, usize, [usize; 5])>,
+    /// Sequence contexts for concurrent requests (GGUF hybrid): ctxs[live] is the one whose state,
+    /// `cached`, `snap` and `pending` are in the model and in the fields above (its own entries are
+    /// then empty placeholders); the others keep theirs. live == NONE: all parked (forward_multi).
+    ctxs: Vec<Ctx>,
+    live: usize,
+    think_end: Option<usize>,
+    clock: u64,
+}
+
+const NONE: usize = usize::MAX;
+
+struct Ctx {
+    st: crate::qwen35::SeqState,
+    cached: Vec<usize>,
+    snap: Option<(Vec<usize>, crate::qwen35::Snapshot)>,
+    pending: Option<Vec<usize>>,
+    busy: bool,
+    used: u64,
+}
+
+impl Ctx {
+    fn placeholder() -> Self {
+        Ctx { st: crate::qwen35::SeqState::empty(), cached: Vec::new(), snap: None, pending: None, busy: false, used: 0 }
+    }
 }
 
 /// Prompt states on disk, for prompts that are expensive to read again (agent sessions with long
@@ -210,6 +232,17 @@ struct Outcome {
     mem: Option<String>,
 }
 
+/// A prompt read by `Engine::begin`.
+struct Begin {
+    n: usize,
+    reuse: usize,
+    max_new: usize,
+    prefill_s: f64,
+    next: usize,
+    spec: Option<crate::qwen35::SpecRun>,
+    sampler: Sampler,
+}
+
 impl Engine {
     fn mem_report(&self) -> Option<String> {
         match &self.tf {
@@ -225,11 +258,13 @@ impl Engine {
         };
         let ims = codec.encode("<|im_start|>");
         let im_start = (ims.len() == 1).then(|| ims[0]);
-        Self { tf, codec, model_id, chat_template, cached: Vec::new(), snap: None, store, pending: None, im_start, spec_last: None }
+        let te = codec.encode("</think>");
+        let think_end = (te.len() == 1).then(|| te[0]);
+        Self { tf, codec, model_id, chat_template, cached: Vec::new(), snap: None, store, pending: None, im_start, ctxs: vec![Ctx::placeholder()], live: 0, think_end, clock: 0 }
     }
 
     /// Write the end state of the last prompt to the disk store (call after the reply is sent).
-    pub fn persist(&mut self) {
+    fn persist(&mut self) {
         let Some(tokens) = self.pending.take() else { return };
         // the K/V rows 0..n must still hold this prompt (nothing else ran in between)
         if !self.cached.starts_with(&tokens) {
@@ -242,9 +277,9 @@ impl Engine {
         }
     }
 
-    /// Generate from `prompt`, calling `on_text` with each new piece of text.
-    /// `on_text` returns false when the client is gone, which stops generation.
-    fn generate(&mut self, prompt: &[usize], p: &Params, mut on_text: impl FnMut(&str) -> bool) -> Result<Outcome, String> {
+    /// Read `prompt` into the live sequence (prefix cache, prompt states on disk, checkpoints) and
+    /// get the first token: sampled, or (greedy, `allow_spec`, MTP head) a speculative run.
+    fn begin(&mut self, prompt: &[usize], p: &Params, allow_spec: bool) -> Result<Begin, String> {
         let seq_len = self.tf.seq_len();
         let n = prompt.len();
         if n == 0 {
@@ -339,13 +374,14 @@ impl Engine {
         }
         // speculative decoding with the MTP head: greedy requests only (temperature 0); output is
         // exactly the plain greedy output (CPURUN_SPEC=0 off)
-        let spec_on = p.temperature == 0.0
+        let spec_on = allow_spec
+            && p.temperature == 0.0
             && !std::env::var("CPURUN_SPEC").is_ok_and(|v| v == "0")
             && matches!(&self.tf, Lm::Q35(m) if m.has_mtp());
-        let mut spec_run = None;
-        let mut next = if spec_on {
+        let mut spec = None;
+        let next = if spec_on {
             let Lm::Q35(m) = &mut self.tf else { unreachable!() };
-            spec_run = Some(m.spec_start(&prompt[from..], from, None, 512));
+            spec = Some(m.spec_start(&prompt[from..], from, None, 512));
             0
         } else {
             sampler.sample(self.tf.prefill(&prompt[from..], from))
@@ -359,109 +395,7 @@ impl Engine {
             }
         }
         let prefill_s = t0.elapsed().as_secs_f64();
-
-        let t1 = Instant::now();
-        // seed the detokenizer with the last prompt token so the first generated piece decodes in context
-        self.codec.start(prompt[n - 1]);
-        let mut produced = 0;
-        let mut finish = "length";
-        let mut pos = n;
-        let think_end = self.codec.encode("</think>");
-        let think_end = (think_end.len() == 1).then(|| think_end[0]);
-        let mut thinking = p.think_budget.is_some() && think_end.is_some();
-        let mut forced: std::collections::VecDeque<usize> = Default::default();
-        if let Some(mut r) = spec_run.take() {
-            let budget = p.think_budget.unwrap_or(usize::MAX);
-            let mut done = false;
-            'spec: while produced < max_new {
-                // thinking budget reached, or near the end of the context: continue without speculation
-                if (thinking && produced >= budget) || r.next().1 + 8 >= seq_len {
-                    break;
-                }
-                // while thinking, a round must not run past the budget (same output as without
-                // speculation, where the budget is checked before every token)
-                let kmax = if thinking { budget - produced - 1 } else { usize::MAX };
-                let Lm::Q35(m) = &mut self.tf else { unreachable!() };
-                let toks = m.spec_round_max(&mut r, kmax);
-                self.cached.extend_from_slice(&toks);
-                for t in toks {
-                    if Some(t) == think_end {
-                        thinking = false;
-                    }
-                    if self.codec.is_stop(t) {
-                        finish = "stop";
-                        done = true;
-                        break 'spec;
-                    }
-                    let piece = self.codec.push(t);
-                    produced += 1;
-                    if !piece.is_empty() && !on_text(&String::from_utf8_lossy(&piece)) {
-                        finish = "cancelled";
-                        done = true;
-                        break 'spec;
-                    }
-                    if produced == max_new {
-                        done = true;
-                        break 'spec;
-                    }
-                }
-            }
-            self.spec_last = Some((r.stats.accepted, r.stats.drafted, r.stats.rounds, r.stats.by_k));
-            if done || produced >= max_new {
-                return Ok(Outcome {
-                    prompt_tokens: n,
-                    reused: reuse,
-                    completion_tokens: produced,
-                    finish_reason: finish,
-                    prefill_s,
-                    decode_s: t1.elapsed().as_secs_f64(),
-                    spec: self.spec_last.take(),
-                    mem: self.mem_report(),
-                });
-            }
-            (next, pos) = r.next();
-        }
-        while produced < max_new {
-            if thinking && forced.is_empty() && produced >= p.think_budget.unwrap_or(usize::MAX) {
-                forced = self
-                    .codec
-                    .encode("\n\nConsidering the limited time, I have to give the answer based on my thinking so far.\n</think>\n\n")
-                    .into();
-            }
-            if let Some(t) = forced.pop_front() {
-                next = t;
-            }
-            if Some(next) == think_end {
-                thinking = false;
-            }
-            if self.codec.is_stop(next) {
-                finish = "stop";
-                break;
-            }
-            let piece = self.codec.push(next);
-            produced += 1;
-            if !piece.is_empty() && !on_text(&String::from_utf8_lossy(&piece)) {
-                finish = "cancelled";
-                break;
-            }
-            if produced == max_new || pos >= seq_len {
-                break;
-            }
-            let logits = self.tf.forward(next, pos);
-            self.cached.push(next);
-            pos += 1;
-            next = if forced.is_empty() { sampler.sample(logits) } else { 0 }; // (replaced by the next forced token)
-        }
-        Ok(Outcome {
-            prompt_tokens: n,
-            reused: reuse,
-            completion_tokens: produced,
-            finish_reason: finish,
-            prefill_s,
-            decode_s: t1.elapsed().as_secs_f64(),
-            spec: self.spec_last.take(),
-            mem: self.mem_report(),
-        })
+        Ok(Begin { n, reuse, max_new, prefill_s, next, spec, sampler })
     }
 
     /// Qwen3.5/3.8 chat template (the one in the Bonsai GGUF), incl. tools, tool results, reasoning
@@ -600,7 +534,391 @@ impl Engine {
     }
 }
 
-type Shared = Arc<Mutex<Engine>>;
+type Shared = Arc<Srv>;
+
+// ---------------------------------------------------------------- concurrent requests
+
+/// Requests served at once (CPURUN_PARALLEL, default 4; GGUF hybrid models only). While several run,
+/// each step reads the weights once for all of them (Qwen35::forward_multi, exactly the logits of
+/// each one alone): on the Mac M6, 27B gives ~29 tok/s in total for 4 requests instead of 14 for
+/// one. A request running alone keeps speculative decoding. 1 = one at a time, queued.
+fn parallel() -> usize {
+    static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *V.get_or_init(|| (env_num("CPURUN_PARALLEL", 4) as usize).max(1))
+}
+
+enum Ev {
+    Text(String),
+    Done(Result<Outcome, String>),
+}
+
+struct NewJob {
+    prompt: Vec<usize>,
+    p: Params,
+    tx: std::sync::mpsc::Sender<Ev>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// A request being answered.
+struct Job {
+    ctx: usize,
+    tx: std::sync::mpsc::Sender<Ev>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+    n: usize,
+    reuse: usize,
+    max_new: usize,
+    prefill_s: f64,
+    t1: Instant,
+    /// token to emit next (and then feed at `pos`)
+    next: usize,
+    pos: usize,
+    produced: usize,
+    sampler: Sampler,
+    det: crate::text::Detok,
+    budget: Option<usize>,
+    thinking: bool,
+    forced: std::collections::VecDeque<usize>,
+    spec: Option<crate::qwen35::SpecRun>,
+    spec_stats: Option<(usize, usize, usize, [usize; 5])>,
+    /// greedy with an MTP head: speculate whenever this request runs alone
+    spec_ok: bool,
+    finish: Option<&'static str>,
+}
+
+impl Engine {
+    /// Make context `i` the live one (parking the live one first, if any).
+    fn switch(&mut self, i: usize) {
+        if i == self.live {
+            return;
+        }
+        self.park();
+        let Lm::Q35(m) = &mut self.tf else { return };
+        let c = &mut self.ctxs[i];
+        m.swap_state(&mut c.st);
+        std::mem::swap(&mut self.cached, &mut c.cached);
+        std::mem::swap(&mut self.snap, &mut c.snap);
+        std::mem::swap(&mut self.pending, &mut c.pending);
+        self.live = i;
+    }
+
+    /// Move the live context's state back into its entry: no sequence is live.
+    fn park(&mut self) {
+        if self.live == NONE {
+            return;
+        }
+        let Lm::Q35(m) = &mut self.tf else { return };
+        let c = &mut self.ctxs[self.live];
+        m.swap_state(&mut c.st);
+        std::mem::swap(&mut self.cached, &mut c.cached);
+        std::mem::swap(&mut self.snap, &mut c.snap);
+        std::mem::swap(&mut self.pending, &mut c.pending);
+        self.live = NONE;
+    }
+
+    /// Context for a new prompt: an idle one it continues from, else a new one (up to
+    /// `parallel()`), else the least recently used idle one.
+    fn pick_ctx(&mut self, prompt: &[usize]) -> usize {
+        let n = prompt.len();
+        let score = |cached: &[usize], snap: &Option<(Vec<usize>, crate::qwen35::Snapshot)>| {
+            let live = if cached.len() < n && prompt.starts_with(cached) { cached.len() } else { 0 };
+            let mem = match snap {
+                Some((st, _)) if st.len() < n && prompt.starts_with(st) => st.len(),
+                _ => 0,
+            };
+            live.max(mem)
+        };
+        let mut best: Option<(usize, usize, u64)> = None; // (score, ctx, used)
+        for (i, c) in self.ctxs.iter().enumerate() {
+            if c.busy {
+                continue;
+            }
+            let sc = if i == self.live { score(&self.cached, &self.snap) } else { score(&c.cached, &c.snap) };
+            if best.is_none_or(|(bs, _, bu)| sc > bs || (sc == bs && c.used < bu)) {
+                best = Some((sc, i, c.used));
+            }
+        }
+        match best {
+            Some((sc, i, _)) if sc > 0 => i,
+            _ if self.ctxs.len() < parallel() && matches!(self.tf, Lm::Q35(_)) => {
+                let Lm::Q35(m) = &self.tf else { unreachable!() };
+                let mut c = Ctx::placeholder();
+                c.st = m.new_state();
+                self.ctxs.push(c);
+                self.ctxs.len() - 1
+            }
+            Some((_, i, _)) => i,
+            None => unreachable!("no idle context"),
+        }
+    }
+
+    /// Read a new request's prompt; `alone`: nothing else running or waiting (speculation allowed).
+    fn admit(&mut self, nj: NewJob, alone: bool) -> Option<Job> {
+        let ctx = self.pick_ctx(&nj.prompt);
+        self.switch(ctx);
+        self.clock += 1;
+        self.ctxs[ctx].used = self.clock;
+        match self.begin(&nj.prompt, &nj.p, alone) {
+            Err(e) => {
+                let _ = nj.tx.send(Ev::Done(Err(e)));
+                None
+            }
+            Ok(b) => {
+                self.ctxs[ctx].busy = true;
+                let spec_ok = nj.p.temperature == 0.0
+                    && !std::env::var("CPURUN_SPEC").is_ok_and(|v| v == "0")
+                    && matches!(&self.tf, Lm::Q35(m) if m.has_mtp());
+                let budget = nj.p.think_budget;
+                Some(Job {
+                    ctx,
+                    det: self.codec.detok(nj.prompt[b.n - 1]),
+                    tx: nj.tx,
+                    cancel: nj.cancel,
+                    n: b.n,
+                    reuse: b.reuse,
+                    max_new: b.max_new,
+                    prefill_s: b.prefill_s,
+                    t1: Instant::now(),
+                    next: b.next,
+                    pos: b.n,
+                    produced: 0,
+                    sampler: b.sampler,
+                    budget,
+                    thinking: budget.is_some() && self.think_end.is_some(),
+                    forced: Default::default(),
+                    spec: b.spec,
+                    spec_stats: None,
+                    spec_ok,
+                    finish: None,
+                })
+            }
+        }
+    }
+
+    /// Hand one generated token to the client. false: the request is finished (`finish` set).
+    fn emit_token(&self, j: &mut Job, t: usize) -> bool {
+        if Some(t) == self.think_end {
+            j.thinking = false;
+        }
+        if self.codec.is_stop(t) {
+            j.finish = Some("stop");
+            return false;
+        }
+        let piece = self.codec.piece(&mut j.det, t);
+        j.produced += 1;
+        if !piece.is_empty()
+            && (j.cancel.load(std::sync::atomic::Ordering::Relaxed) || j.tx.send(Ev::Text(String::from_utf8_lossy(&piece).into_owned())).is_err())
+        {
+            j.finish = Some("cancelled");
+            return false;
+        }
+        true
+    }
+
+    /// Emit `j.next` (after the thinking budget); true if it is then to be fed at `j.pos`.
+    fn emit(&self, j: &mut Job) -> bool {
+        if j.thinking && j.forced.is_empty() && j.produced >= j.budget.unwrap_or(usize::MAX) {
+            j.forced = self.codec.encode("\n\nConsidering the limited time, I have to give the answer based on my thinking so far.\n</think>\n\n").into();
+        }
+        if let Some(t) = j.forced.pop_front() {
+            j.next = t;
+        }
+        if !self.emit_token(j, j.next) {
+            return false;
+        }
+        if j.produced == j.max_new || j.pos >= self.tf.seq_len() {
+            j.finish = Some("length");
+            return false;
+        }
+        true
+    }
+
+    /// Stop speculating (another request shares the model now): continue token by token.
+    fn unspec(&mut self, j: &mut Job) {
+        if let Some(r) = j.spec.take() {
+            let (a, d, n, mut k) = j.spec_stats.unwrap_or_default();
+            for (x, y) in k.iter_mut().zip(r.stats.by_k) {
+                *x += y;
+            }
+            j.spec_stats = Some((a + r.stats.accepted, d + r.stats.drafted, n + r.stats.rounds, k));
+            (j.next, j.pos) = r.next();
+        }
+    }
+
+    /// One step of the only running request (live): a speculative round or one token.
+    fn step_one(&mut self, j: &mut Job, others_waiting: bool) {
+        self.switch(j.ctx);
+        if j.spec.is_some() {
+            let seq_len = self.tf.seq_len();
+            let budget = j.budget.unwrap_or(usize::MAX);
+            let r = j.spec.as_ref().unwrap();
+            if others_waiting || (j.thinking && j.produced >= budget) || r.next().1 + 8 >= seq_len {
+                self.unspec(j);
+            } else {
+                // while thinking, a round must not run past the budget
+                let kmax = if j.thinking { budget - j.produced - 1 } else { usize::MAX };
+                let Lm::Q35(m) = &mut self.tf else { unreachable!() };
+                let toks = m.spec_round_max(j.spec.as_mut().unwrap(), kmax);
+                self.cached.extend_from_slice(&toks);
+                for t in toks {
+                    if !self.emit_token(j, t) {
+                        break;
+                    }
+                    if j.produced == j.max_new {
+                        j.finish = Some("length");
+                        break;
+                    }
+                }
+                if j.finish.is_some() {
+                    self.unspec(j);
+                }
+                return;
+            }
+        }
+        if !self.emit(j) {
+            return;
+        }
+        // alone again after running with others: speculate from here on (feeding j.next)
+        if j.spec_ok && !others_waiting && !j.thinking && j.forced.is_empty() && j.pos + 8 < self.tf.seq_len() {
+            let Lm::Q35(m) = &mut self.tf else { unreachable!() };
+            j.spec = Some(m.spec_start(&[j.next], j.pos, None, 512));
+            self.cached.push(j.next);
+            j.pos += 1;
+            return;
+        }
+        let logits = self.tf.forward(j.next, j.pos);
+        let next = if j.forced.is_empty() { j.sampler.sample(logits) } else { 0 };
+        self.cached.push(j.next);
+        j.pos += 1;
+        j.next = next;
+    }
+
+    /// One token for each running request, all in one pass over the weights.
+    fn step_multi(&mut self, jobs: &mut [Job]) {
+        let go: Vec<bool> = jobs.iter_mut().map(|j| self.emit(j)).collect();
+        let mut idx: Vec<usize> = (0..jobs.len()).filter(|&k| go[k]).collect();
+        if idx.is_empty() {
+            return;
+        }
+        idx.sort_by_key(|&k| jobs[k].ctx);
+        self.park();
+        let tokens: Vec<usize> = idx.iter().map(|&k| jobs[k].next).collect();
+        let pos: Vec<usize> = idx.iter().map(|&k| jobs[k].pos).collect();
+        let want: Vec<usize> = idx.iter().map(|&k| jobs[k].ctx).collect();
+        let Engine { tf, ctxs, .. } = self;
+        let Lm::Q35(m) = tf else { unreachable!() };
+        let mut states: Vec<&mut crate::qwen35::SeqState> =
+            ctxs.iter_mut().enumerate().filter(|(i, _)| want.contains(i)).map(|(_, c)| &mut c.st).collect();
+        m.forward_multi(&tokens, &pos, &mut states);
+        let v = m.cfg.vocab;
+        let logits = m.batch_logits();
+        for (r, &k) in idx.iter().enumerate() {
+            let j = &mut jobs[k];
+            ctxs[j.ctx].cached.push(j.next);
+            j.pos += 1;
+            j.next = if j.forced.is_empty() {
+                let mut row = logits[r * v..(r + 1) * v].to_vec();
+                j.sampler.sample(&mut row)
+            } else {
+                0
+            };
+        }
+    }
+
+    /// Report a finished request, then save its prompt state (if wanted) and free its context.
+    fn finish(&mut self, j: Job) {
+        self.switch(j.ctx);
+        let o = Outcome {
+            prompt_tokens: j.n,
+            reused: j.reuse,
+            completion_tokens: j.produced,
+            finish_reason: j.finish.unwrap_or("length"),
+            prefill_s: j.prefill_s,
+            decode_s: j.t1.elapsed().as_secs_f64(),
+            spec: j.spec_stats,
+            mem: self.mem_report(),
+        };
+        let _ = j.tx.send(Ev::Done(Ok(o)));
+        self.persist();
+        self.ctxs[j.ctx].busy = false;
+    }
+}
+
+/// The model's thread: admits requests (reading each prompt), then steps all running ones together.
+fn scheduler(eng: Arc<Mutex<Engine>>, rx: std::sync::mpsc::Receiver<NewJob>) {
+    let maxp = if matches!(eng.lock().unwrap().tf, Lm::Q35(_)) { parallel() } else { 1 };
+    let mut queue: std::collections::VecDeque<NewJob> = Default::default();
+    let mut active: Vec<Job> = Vec::new();
+    loop {
+        if active.is_empty() && queue.is_empty() {
+            match rx.recv() {
+                Ok(j) => queue.push_back(j),
+                Err(_) => return,
+            }
+        }
+        while let Ok(j) = rx.try_recv() {
+            queue.push_back(j);
+        }
+        // requests whose client left while queued
+        queue.retain(|j| !j.cancel.load(std::sync::atomic::Ordering::Relaxed));
+        let mut eng = eng.lock().unwrap();
+        if active.len() < maxp {
+            if let Some(nj) = queue.pop_front() {
+                for j in active.iter_mut() {
+                    eng.unspec(j);
+                }
+                let alone = active.is_empty() && queue.is_empty();
+                if let Some(j) = eng.admit(nj, alone) {
+                    active.push(j);
+                }
+            }
+        }
+        match active.len() {
+            0 => {}
+            1 => {
+                let waiting = !queue.is_empty() && maxp > 1;
+                eng.step_one(&mut active[0], waiting)
+            }
+            _ => eng.step_multi(&mut active),
+        }
+        let mut i = 0;
+        while i < active.len() {
+            if active[i].finish.is_some() {
+                let j = active.swap_remove(i);
+                eng.finish(j);
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+/// What the HTTP handlers share: the engine (tokenizer, model id) and the scheduler's queue.
+pub struct Srv {
+    eng: Arc<Mutex<Engine>>,
+    jobs: std::sync::mpsc::Sender<NewJob>,
+}
+
+impl Srv {
+    /// Queue a request and pass its text to `on_text` as it comes (false: the client is gone).
+    fn generate(&self, prompt: Vec<usize>, p: Params, mut on_text: impl FnMut(&str) -> bool) -> Result<Outcome, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.jobs.send(NewJob { prompt, p, tx, cancel: cancel.clone() }).map_err(|_| "server stopped".to_string())?;
+        let mut gone = false;
+        for ev in rx {
+            match ev {
+                Ev::Text(t) => {
+                    if !gone && !on_text(&t) {
+                        gone = true;
+                        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                Ev::Done(r) => return r,
+            }
+        }
+        Err("server stopped".into())
+    }
+}
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
@@ -635,7 +953,13 @@ fn params(body: &Value) -> Params {
 
 pub async fn serve(engine: Engine, host: &str, port: u16) {
     let model_id = engine.model_id.clone();
-    let state: Shared = Arc::new(Mutex::new(engine));
+    let eng = Arc::new(Mutex::new(engine));
+    let (jobs, rx) = std::sync::mpsc::channel();
+    {
+        let eng = eng.clone();
+        std::thread::spawn(move || scheduler(eng, rx));
+    }
+    let state: Shared = Arc::new(Srv { eng, jobs });
     let app = Router::new()
         .route("/", get(|| async { axum::response::Html(include_str!("chat.html")) }))
         .route("/v1/models", get(models))
@@ -653,7 +977,7 @@ pub async fn serve(engine: Engine, host: &str, port: u16) {
 }
 
 async fn models(State(st): State<Shared>) -> Json<Value> {
-    let id = st.lock().unwrap().model_id.clone();
+    let id = st.eng.lock().unwrap().model_id.clone();
     Json(json!({"object": "list", "data": [{"id": id, "object": "model", "created": now(), "owned_by": "cpurun27"}]}))
 }
 
@@ -666,7 +990,7 @@ async fn chat(State(st): State<Shared>, Json(body): Json<Value>) -> Response {
         .or(body["chat_template_kwargs"]["enable_thinking"].as_bool())
         .unwrap_or(false);
     let prompt = {
-        let eng = st.lock().unwrap();
+        let eng = st.eng.lock().unwrap();
         if !eng.chat_template {
             return error(StatusCode::BAD_REQUEST, "this model has no chat template; use /v1/completions");
         }
@@ -694,7 +1018,7 @@ async fn completions(State(st): State<Shared>, Json(body): Json<Value>) -> Respo
     let Some(text) = body["prompt"].as_str().map(str::to_string) else {
         return error(StatusCode::BAD_REQUEST, "prompt (a string) is required");
     };
-    let prompt = st.lock().unwrap().codec.encode(&text);
+    let prompt = st.eng.lock().unwrap().codec.encode(&text);
     run(st, prompt, params(&body), body["stream"].as_bool().unwrap_or(false), false, Reply::default()).await
 }
 
@@ -759,7 +1083,7 @@ fn split_reply(text: &str, r: Reply) -> (Option<String>, String, Vec<Value>) {
 /// Run one generation on a blocking thread; stream it as SSE or return one JSON body.
 async fn run(st: Shared, prompt: Vec<usize>, p: Params, stream: bool, chat: bool, mode: Reply) -> Response {
     let id = format!("{}-{:x}", if chat { "chatcmpl" } else { "cmpl" }, SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
-    let model = st.lock().unwrap().model_id.clone();
+    let model = st.eng.lock().unwrap().model_id.clone();
     let created = now();
     let object = if chat { "chat.completion" } else { "text_completion" };
 
@@ -784,7 +1108,6 @@ async fn run(st: Shared, prompt: Vec<usize>, p: Params, stream: bool, chat: bool
     if stream {
         let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
         tokio::task::spawn_blocking(move || {
-            let mut eng = st.lock().unwrap();
             let send = |v: Value| tx.blocking_send(format!("data: {v}\n\n")).is_ok();
             // thinking: reasoning goes out as delta.reasoning_content until </think>; with tools the
             // reply is buffered and sent at the end (tool calls need the whole text)
@@ -792,7 +1115,7 @@ async fn run(st: Shared, prompt: Vec<usize>, p: Params, stream: bool, chat: bool
             let mut sent = 0; // bytes of `all` already sent
             let mut in_think = chat && mode.thinking;
             let mut lead = in_think; // content not started yet after reasoning
-            let res = eng.generate(&prompt, &p, |t| {
+            let res = st.generate(prompt, p, |t| {
                 all.push_str(t);
                 if mode.tools && chat {
                     return true;
@@ -866,7 +1189,6 @@ async fn run(st: Shared, prompt: Vec<usize>, p: Params, stream: bool, chat: bool
             }
             let _ = tx.blocking_send("data: [DONE]\n\n".to_string());
             drop(tx);
-            eng.persist();
         });
         let body = Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx).map(Ok::<_, std::convert::Infallible>));
         return Response::builder()
@@ -876,11 +1198,9 @@ async fn run(st: Shared, prompt: Vec<usize>, p: Params, stream: bool, chat: bool
             .unwrap();
     }
 
-    let st2 = st.clone();
     let res = tokio::task::spawn_blocking(move || {
-        let mut eng = st.lock().unwrap();
         let mut text = String::new();
-        eng.generate(&prompt, &p, |t| {
+        st.generate(prompt, p, |t| {
             text.push_str(t);
             true
         })
@@ -888,7 +1208,6 @@ async fn run(st: Shared, prompt: Vec<usize>, p: Params, stream: bool, chat: bool
     })
     .await
     .unwrap();
-    tokio::task::spawn_blocking(move || st2.lock().unwrap().persist());
     match res {
         Ok((o, text)) => {
             log(&o);
