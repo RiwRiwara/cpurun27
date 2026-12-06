@@ -2,13 +2,24 @@
   "$schema": "https://opencode.ai/config.json",
   "share": "disabled",
   "autoupdate": false,
+  "tools": {
+    "skill": false
+  },
   "provider": {
     "cpurun": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "cpurun27",
-      "options": { "baseURL": "http://127.0.0.1:8080/v1" },
+      "options": {
+        "baseURL": "http://127.0.0.1:8080/v1"
+      },
       "models": {
-        "bonsai": { "name": "Bonsai 2.5 27B", "limit": { "context": 65536, "output": 4096 } }
+        "bonsai": {
+          "name": "Bonsai 2.5 27B",
+          "limit": {
+            "context": 65536,
+            "output": 4096
+          }
+        }
       }
     }
   },

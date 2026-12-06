@@ -140,10 +140,15 @@ cp docs/opencode.json /path/to/your/project/      # in another terminal
 cd /path/to/your/project && opencode
 ```
 
-- **Use a 64K context.** OpenCode's system prompt and tools are ~19K tokens. With 32K it summarizes
-  the conversation after every tool call and never finishes.
-- **The first request takes ~8 minutes** (19K tokens read at ~40 tok/s). The server saves that state
-  on disk (`~/.cpurun27/state/`), so later sessions, even after a restart, load it in 0.2 s.
+- **Use a 64K context.** With 32K, OpenCode summarizes the conversation after every tool call and
+  never finishes.
+- **Skills are off** in [docs/opencode.json](docs/opencode.json) (`"tools": {"skill": false}`).
+  OpenCode lists every skill it finds on the machine (`~/.claude/skills` and others) in its system
+  prompt: with 57 of them that was 19K tokens instead of ~7.4K.
+- **The first request takes ~3 minutes** (7.4K tokens at ~45 tok/s). The server saves the prompt
+  state on disk (`~/.cpurun27/state/`), including the part every project shares (the working
+  directory and date come near the end of OpenCode's prompt). In our test a third project started
+  in 18 s: 7,188 tokens loaded from disk, 183 read.
 - After that each request continues from the previous one: 99% of the prompt came from the cache in
   our test, and each request read only 7–230 new tokens. At a 20K context it writes ~11 tok/s.
 - On a small test project, two tasks (change a function, add tests) took 62 s and 97 s with 4 and 8

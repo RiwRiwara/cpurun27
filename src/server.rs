@@ -148,6 +148,12 @@ impl StateStore {
             .map(|(i, _)| i)
     }
 
+    /// Longest prefix `prompt` shares with a saved state or with `live` (where it branches off).
+    fn shared(&self, prompt: &[usize], live: &[usize]) -> usize {
+        let common = |t: &[usize]| t.iter().zip(prompt).take_while(|(a, b)| a == b).count();
+        self.slots.iter().map(|s| common(&s.tokens)).chain(std::iter::once(common(live))).max().unwrap_or(0)
+    }
+
     fn wants(&self, tokens: &[usize]) -> bool {
         tokens.len() >= self.min_tokens && !self.slots.iter().any(|s| s.tokens == tokens)
     }
@@ -302,11 +308,17 @@ impl Engine {
         let t0 = Instant::now();
         let mut sampler = Sampler::new(p.temperature, p.top_p, p.seed);
         // checkpoints inside a long prompt (GGUF hybrid with a state store): after the system
-        // message and before the last turn, written while reading the prompt
+        // message, before the last turn, and where the prompt branches off a saved one (e.g. an
+        // agent's system prompt with another working directory or date near its end: the shared
+        // part is then read only once), written while reading the prompt
         let mut from = reuse;
         if let (Lm::Q35(m), Some(store), Some(ims)) = (&mut self.tf, &mut self.store, self.im_start) {
             let starts: Vec<usize> = prompt.iter().enumerate().filter(|(_, &t)| t == ims).map(|(i, _)| i).collect();
             let mut cps = Vec::new();
+            let branch = store.shared(prompt, &self.cached);
+            if branch >= from + 256 {
+                cps.push(branch);
+            }
             if starts.first() == Some(&0) && starts.len() >= 2 {
                 cps.push(starts[1]); // end of the first (system) message
             }

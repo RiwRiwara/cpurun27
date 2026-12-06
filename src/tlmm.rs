@@ -413,7 +413,8 @@ pub mod sme {
         }
     }
 
-    /// Scalar decode into the SMOPA layout: out[j][r][c] = value 4j+c of row r, times mrow[r].
+    /// Scalar decode into the SMOPA layout: out[j][r][c] = value 4j+c of row r, times mrow[r] (tests).
+    #[cfg(test)]
     pub fn decode_ref(blk: &[u8], bin: bool, mrow: &[i8; 16], out: &mut [i8]) {
         let mut wp = vec![0i8; WP];
         super::decode_ref(blk, bin, mrow, &mut wp);
@@ -572,7 +573,7 @@ pub mod sme {
         );
     }
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(test, target_arch = "aarch64"))]
     pub fn decode_fast(blk: &[u8], bin: bool, mrow: &[i8; 16], out: &mut [i8]) {
         unsafe { imp::decode(blk, bin, mrow, out) }
     }
