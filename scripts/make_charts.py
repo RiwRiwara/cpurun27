@@ -15,8 +15,8 @@ STYLE = """<style>
 text{font-family:%s}
 .t{fill:#1f2328}.s{fill:#59636e}.g{stroke:#d1d9e0}.b{stroke:#818b98}
 .c1{fill:#257de0}.c2{fill:#f47230}.c3{fill:#00b894}.n{fill:#a8b1bb}
-.pCPU{fill:#ddf4ff}.tCPU{fill:#0969da}.pGPU{fill:#fff1e5}.tGPU{fill:#bc4c00}
-@media (prefers-color-scheme:dark){.t{fill:#f0f6fc}.s{fill:#9198a1}.g{stroke:#3d444d}.b{stroke:#656c76}
+.k{fill:#f6f8fa;stroke:#d1d9e0}.a{fill:#0969da}.pCPU{fill:#ddf4ff}.tCPU{fill:#0969da}.pGPU{fill:#fff1e5}.tGPU{fill:#bc4c00}
+@media (prefers-color-scheme:dark){.k{fill:#151b23;stroke:#3d444d}.a{fill:#4493f8}.t{fill:#f0f6fc}.s{fill:#9198a1}.g{stroke:#3d444d}.b{stroke:#656c76}
 .c1{fill:#338ced}.c2{fill:#e76624}.c3{fill:#00a888}.n{fill:#545d68}
 .pCPU{fill:#0c2d6b}.tCPU{fill:#79c0ff}.pGPU{fill:#3d1d00}.tGPU{fill:#ffa657}}
 </style>""" % FONT
@@ -93,6 +93,22 @@ def bar_table(title, subtitle, rows, cols, note, path):
             body.append(text(18, y + 13, sub, "s", 11))
     H = top + row_h * len(rows) + 30
     body.append(text(0, H - 8, note, "s", 11))
+    with open(path, "w") as f:
+        f.write(svg(W, H, body, title))
+
+
+def cards(items, path, title):
+    """A row of highlight cards: (big value, label, detail line 1, detail line 2)."""
+    W, gap, H = 820, 12, 132
+    w = (W - gap * (len(items) - 1)) / len(items)
+    body = []
+    for i, (big, label, d1, d2) in enumerate(items):
+        x = i * (w + gap)
+        body.append(f'<rect class="k" x="{x + 0.5:.1f}" y="0.5" width="{w - 1:.1f}" height="{H - 1}" rx="10" stroke-width="1"/>')
+        body.append(text(x + 16, 46, big, "a", 32, weight=700))
+        body.append(text(x + 16, 72, label, size=13, weight=600))
+        body.append(text(x + 16, 96, d1, "s", 11))
+        body.append(text(x + 16, 112, d2, "s", 11))
     with open(path, "w") as f:
         f.write(svg(W, H, body, title))
 
@@ -229,6 +245,19 @@ def main():
               "Peak memory over the speed test (prompts up to 8K), 16K context; for MLX the macOS footprint, "
               "which counts GPU buffers. Apple M6, 24 GB.",
               os.path.join(OUT, "engine.svg"))
+
+    he = b27["humaneval"]["acc"] * 100
+    b1 = load("bench/models/cpurun27-bonsai27b-1bit.json")
+    cards([(f"{sp(runs[0], 1, 'decode_tok_s') / sp(runs[1], 1, 'decode_tok_s'):.0f}x", "faster than llama.cpp",
+            f"on the CPU, same model file:", f"{sp(runs[0], 1, 'decode_tok_s'):.1f} vs {sp(runs[1], 1, 'decode_tok_s'):.1f} tok/s"),
+           # next-token match against llama.cpp: `-m eval` KL checks (README, "Same answers as llama.cpp")
+           ("99.6%+", "same output as llama.cpp",
+            "next-token agreement on both", "27B builds (KL 0.0001-0.0009)"),
+           (f"{b1['ram_mb'] / 1000:.1f} GB", "for a 27B model",
+            "1-bit Bonsai 27B, fits an", f"8 GB Mac (ternary: {load('bench/models/cpurun27-bonsai2.5-27b.json')['ram_mb'] / 1000:.1f} GB)"),
+           (f"{he:.0f}%", "on HumanEval (code)",
+            f"Bonsai 2.5 27B. MMLU {b27['mmlu']['acc'] * 100:.0f}%,", f"GSM8K {b27['gsm8k']['acc'] * 100:.0f}%, tool calls {b27['tools']['correct']}/{b27['tools']['n']}")],
+          os.path.join(OUT, "highlights.svg"), "cpurun27 highlights")
 
     gpu = [("llama.cpp, Metal GPU", sp(runs[2], 0, "decode_tok_s")), ("MLX, Metal GPU", sp(runs[3], 0, "decode_tok_s"))]
     threads_chart(load("bench/compare/cpurun27-threads.json"), load("bench/compare/llama.cpp-cpu-threads.json"),

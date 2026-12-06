@@ -1,6 +1,6 @@
 # cpurun27
 
-**A 27B language model on the CPU of a Mac. No GPU, about 7 GB of RAM.**
+**27B language models on the CPU of a Mac. No GPU, 4.3 to 7.2 GB of RAM.**
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 ![Platform: Apple Silicon](https://img.shields.io/badge/platform-Apple%20Silicon-lightgrey)
@@ -8,10 +8,41 @@
 ![Rust](https://img.shields.io/badge/rust-stable-orange)
 ![OpenAI-compatible API](https://img.shields.io/badge/API-OpenAI--compatible-6e40c9)
 
-cpurun27 is a small inference engine in Rust for
-[Ternary Bonsai 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF), PrismML's ternary
-build of Qwen3.8-27B (weights in {−1, 0, +1}, 1.76 bits per weight, 5.9 GB). It comes with an
-OpenAI-compatible server, a chat page, tool calls, thinking mode and a prompt cache on disk.
+cpurun27 is a small inference engine in Rust for PrismML's low-bit Bonsai models. It runs them on
+the CPU about 3x faster than llama.cpp does, and comes with an OpenAI-compatible server, a chat page,
+tool calls, thinking mode and a prompt cache on disk.
+
+<p align="center"><img src="docs/img/highlights.svg" alt="3x faster than llama.cpp on the CPU; 99.6% or more of next tokens the same as llama.cpp; a 27B model in 4.3 GB; 92% on HumanEval" width="820"></p>
+
+## Models
+
+| | **[Ternary Bonsai 2.5 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)**<br>best answers | **[1-bit Bonsai 27B](https://huggingface.co/prism-ml/Bonsai-27B-gguf)**<br>least memory for 27B | Ternary Bonsai 2 9B<br>fastest |
+|---|---|---|---|
+| weights | −1, 0, +1 (1.76 bits) | −1, +1 (1.125 bits) | −1, 0, +1 |
+| built from | Qwen3.8-27B | Qwen3.6-27B | – |
+| file | 6.2 GB | 3.8 GB | 2.0 GB |
+| RAM in use | 7.2 GB | **4.3 GB** | 2.2 GB |
+| decode (tok/s) | 15.4–15.7 | 18.0–18.2 | 38–40 |
+| prompt processing (tok/s) | 62–65 | 67–70 | 178–201 |
+| decode on stock llama.cpp, CPU | 5.8–6.4 | 5.7–6.3 | – |
+| GSM8K, math | 94% | 94% | 94% |
+| HumanEval, Python code | **92%** | 87% | 87% |
+| MMLU, general knowledge | **82%** | 68% | 70% |
+| Thai O-NET | **58%** | 29% | 44% |
+| tool calls (24) | **24/24** | 22/24 | 23/24 |
+
+- **Ternary Bonsai 2.5 27B** is the default: the best answers, on par with Qwen3.5-9B in 4-bit
+  ([details](#results)). It needs about 7.2 GB.
+- **1-bit Bonsai 27B** leaves room on an 8 GB Mac and is a little faster. It is as good at math, close
+  at code, and much weaker at general knowledge and Thai. It is built from an older Qwen (3.6).
+- **Ternary Bonsai 2 9B** is the light mode: 2.5x faster, and better than the 1-bit 27B at Thai.
+- Speed: ~500- and ~2000-token prompts, 128 tokens generated, 12 threads, Apple M6
+  ([more models](#more-models-speed-and-memory-only)). Accuracy: the same questions for each,
+  temperature 0 ([how](#results)).
+
+## Against other engines
+
+The same Ternary Bonsai 2.5 27B weights on cpurun27, llama.cpp and MLX:
 
 <p align="center"><img src="docs/img/race.gif" alt="The same prompt answered by cpurun27 on the CPU, llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU, replayed together" width="820"></p>
 <p align="center"><sub>Each engine ran alone on the same Mac with the same weights; the recordings are replayed together in real time.<br>On this prompt cpurun27 on the CPU finishes together with llama.cpp and MLX on the GPU, and all four write the same answer, word for word.</sub></p>
@@ -136,9 +167,10 @@ in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a 
   mapped file, so its RSS is what it needs.
 - GSM8K answers may use up to 1024 tokens: Bonsai 27B writes long step-by-step answers (~300 tokens).
 - **HumanEval** (OpenAI, 164 Python problems, pass@1, greedy; each answer is run against the
-  problem's own tests): Bonsai 2.5 27B 92% ±4 (151/164), 1-bit Bonsai 27B 87% ±5 (142/164); not run
-  for the other two setups yet. Answers are capped at 1024 tokens: about a third of the failures are
-  answers cut off in the middle of long comments, the rest fail the tests.
+  problem's own tests): Bonsai 2.5 27B 92% ±4 (151/164), Qwen3.5-9B Q4_K_M 86% ±5 (141/164, run on
+  stock llama.cpp), Bonsai 2 9B 87% ±5 (143/164), 1-bit Bonsai 27B 87% ±5 (142/164). Answers are
+  capped at 1024 tokens: about a third of the failures are answers cut off in the middle of long
+  comments, the rest fail the tests.
 - **1-bit Bonsai 27B** (4.3 GB) on the same questions: GSM8K 94% ±3, MMLU 68% ±5, Thai O-NET 29% ±7,
   tool calls 22/24. cpurun27's output matches stock llama.cpp on this file (KL 0.0001), so the drop is
   the model's: 1-bit weights, and a different release (Bonsai 27B, not Bonsai 2.5).

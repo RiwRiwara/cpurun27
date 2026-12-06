@@ -2,7 +2,7 @@
  "name": "bonsai9-cpurun27",
  "url": "http://127.0.0.1:8103/v1",
  "model": "Ternary-Bonsai-2-9B-PTQ1_0",
- "date": "2026-12-06 00:06",
+ "date": "2026-12-06 08:58",
  "speed": [
   {
    "prompt_tokens": 520,
@@ -50,5 +50,11 @@
   "correct": 23,
   "acc": 0.958,
   "seconds": 128
+ },
+ "humaneval": {
+  "n": 164,
+  "correct": 143,
+  "acc": 0.872,
+  "seconds": 1181
  }
 }

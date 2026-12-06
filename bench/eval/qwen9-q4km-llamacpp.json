@@ -2,7 +2,7 @@
  "name": "qwen9-q4km-llamacpp",
  "url": "http://127.0.0.1:8102/v1",
  "model": "models/Qwen3.5-9B-Q4_K_M.gguf",
- "date": "2026-12-05 13:11",
+ "date": "2026-12-06 09:29",
  "speed": [
   {
    "prompt_tokens": 520,
@@ -50,5 +50,11 @@
   "correct": 23,
   "acc": 0.958,
   "seconds": 80
+ },
+ "humaneval": {
+  "n": 164,
+  "correct": 141,
+  "acc": 0.86,
+  "seconds": 2623
  }
 }
