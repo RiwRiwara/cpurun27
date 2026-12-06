@@ -3,7 +3,7 @@
 # vs MTP k=auto(0),1,3 on a story and on a code rewrite (output exactly equal; only speed differs).
 # Log: bench/mac/spec-latest.log
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/spec-$(date +%Y%m%d-%H%M%S).log"
 MODEL="${MODEL:-models/bonsai-2.5-27b-mtp.gguf}"

@@ -2,7 +2,7 @@
 # Prompt states on disk (agent sessions): new conversation with the same long system prompt,
 # follow-up after another conversation, and reuse after a server restart. Log: bench/mac/state-latest.log
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/state-$(date +%Y%m%d-%H%M%S).log"
 MODEL="${MODEL:-models/bonsai-2.5-27b-mtp.gguf}"

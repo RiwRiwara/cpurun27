@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Decode with the spinning worker pool (src/spin.rs) vs rayon (CPURUN_SPIN=0). Log: bench/mac/spin-latest.log
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/spin-$(date +%Y%m%d-%H%M%S).log"
 MODEL="${MODEL:-models/bonsai-2.5-27b-mtp.gguf}"

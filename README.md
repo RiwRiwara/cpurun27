@@ -14,90 +14,8 @@ tool calls, thinking mode and a prompt cache on disk.
 
 <p align="center"><img src="docs/img/highlights.svg" alt="3x faster than llama.cpp on the CPU; 99.6% or more of next tokens the same as llama.cpp; a 27B model in 4.3 GB; 92% on HumanEval" width="820"></p>
 
-## Models
-
-| | **[Ternary Bonsai 2.5 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)**<br>best answers | **[1-bit Bonsai 27B](https://huggingface.co/prism-ml/Bonsai-27B-gguf)**<br>least memory for 27B | Ternary Bonsai 2 9B<br>fastest |
-|---|---|---|---|
-| weights | −1, 0, +1 (1.76 bits) | −1, +1 (1.125 bits) | −1, 0, +1 |
-| built from | Qwen3.8-27B | Qwen3.6-27B | – |
-| file | 6.2 GB | 3.8 GB | 2.0 GB |
-| RAM in use | 7.2 GB | **4.3 GB** | 2.2 GB |
-| decode (tok/s) | 15.4–15.7 | 18.0–18.2 | 38–40 |
-| prompt processing (tok/s) | 62–65 | 67–70 | 178–201 |
-| decode on stock llama.cpp, CPU | 5.8–6.4 | 5.7–6.3 | – |
-| GSM8K, math | 94% | 94% | 94% |
-| HumanEval, Python code | **92%** | 87% | 87% |
-| MMLU, general knowledge | **82%** | 68% | 70% |
-| Thai O-NET | **58%** | 29% | 44% |
-| tool calls (24) | **24/24** | 22/24 | 23/24 |
-
-- **Ternary Bonsai 2.5 27B** is the default: the best answers, on par with Qwen3.5-9B in 4-bit
-  ([details](#results)). It needs about 7.2 GB.
-- **1-bit Bonsai 27B** leaves room on an 8 GB Mac and is a little faster. It is as good at math, close
-  at code, and much weaker at general knowledge and Thai. It is built from an older Qwen (3.6).
-- **Ternary Bonsai 2 9B** is the light mode: 2.5x faster, and better than the 1-bit 27B at Thai.
-- Speed: ~500- and ~2000-token prompts, 128 tokens generated, 12 threads, Apple M6
-  ([more models](#more-models-speed-and-memory-only)). Accuracy: the same questions for each,
-  temperature 0 ([how](#results)).
-
-## Against other engines
-
-The same Ternary Bonsai 2.5 27B weights on cpurun27, llama.cpp and MLX:
-
-<p align="center"><img src="docs/img/race.gif" alt="The same prompt answered by cpurun27 on the CPU, llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU, replayed together" width="820"></p>
-<p align="center"><sub>Each engine ran alone on the same Mac with the same weights; the recordings are replayed together in real time.<br>On this prompt cpurun27 on the CPU finishes together with llama.cpp and MLX on the GPU, and all four write the same answer, word for word.</sub></p>
-
-- **~3x faster than llama.cpp on the CPU** with the same model file (15.8 vs 5.3 tok/s), in less
-  memory (7.3 vs 8.0 GB).
-- **Level with the GPU engines** without using the GPU: a little faster than MLX (15.8 vs 14.6 tok/s) and 91% of
-  llama.cpp on the Metal GPU (17.4 tok/s), in less memory than both. Prompt processing is where the
-  GPU stays far ahead (48–59 vs 220–290 tok/s).
-- **Same answers as llama.cpp:** next-token distributions match (KL 0.0007–0.0009, top-1 agreement
-  99.6–100%).
-- **Sized for 8 GB Macs:** 7.3–7.5 GB peak with a 16K context. Not yet tried on an 8 GB machine.
-
-<p align="center"><img src="docs/img/engine.svg" alt="Bonsai 27B decode speed, prompt processing and peak memory: cpurun27 on the CPU against llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU" width="820"></p>
-
-## Test machine
-
-Every number in this README comes from one machine:
-
-| | |
-|---|---|
-| Computer | Mac mini (Mac18,5) |
-| Chip | Apple M6 |
-| CPU cores | 12: 2 super, 4 performance, 6 efficiency |
-| CPU features used | NEON `sdot`, `i8mm` (prefill GEMM), SME2 (prefill GEMM on M4 and later) |
-| Memory | 24 GB unified memory; cpurun27 uses about 7.4 GB of it |
-| GPU | not used by cpurun27 (the GPU engines are shown for comparison only) |
-| OS | macOS 27.0 |
-| Threads | all 12 unless a test says otherwise |
-
-How speed changes with the number of CPU threads (macOS places the threads; it fills the faster
-cores first):
-
-<p align="center"><img src="docs/img/threads.svg" alt="Decode and prompt processing speed of Bonsai 27B against the number of CPU threads, cpurun27 against llama.cpp on the CPU, with the GPU engines as reference lines" width="820"></p>
-
-| CPU threads | 2 | 4 | 6 | 8 | 12 |
-|---|---|---|---|---|---|
-| cpurun27 decode (tok/s) | 7.3 | 10.3 | 14.1 | 15.5 | 18.0 |
-| cpurun27 prompt processing (tok/s) | 30 | 46 | 54 | 57 | 58 |
-| llama.cpp CPU decode (tok/s) | 2.0 | 3.3 | 4.2 | 4.9 | 5.8 |
-
-- With **2 threads** cpurun27 already decodes faster than llama.cpp with all 12.
-- With **6 threads** (about the fast cores) it decodes as fast as MLX on the GPU.
-- Decode keeps rising up to 12 threads: it is limited by compute, not by memory bandwidth, so a
-  chip with more cores should be faster still. Prompt processing levels off from about 8 threads.
-- ~500-token prompt, 128 tokens generated. Data: [bench/compare/cpurun27-threads.json](bench/compare/cpurun27-threads.json),
-  [llama.cpp sweep](bench/compare/llama.cpp-cpu-threads.md).
-
-The same prompt on the CPU only, at 2 to 12 threads, against llama.cpp with all 12:
-
-<p align="center"><img src="docs/img/race-threads.gif" alt="The same prompt answered on the CPU only by cpurun27 at 12, 6, 4 and 2 threads and by llama.cpp at 12 threads, replayed together" width="820"></p>
-<p align="center"><sub>Each run alone on the CPU, no GPU, replayed together in real time. All five write the same answer, word for word.<br>cpurun27 with 2 threads (31.8 s) finishes before llama.cpp with 12 (42.4 s).</sub></p>
-
-Speeds vary by up to about ±10% from one run to the next on the same machine (heat, background
-work), so treat small differences between the tables and the replays as noise.
+**[Quick start](#quick-start)** · [Models](#models) · [Use it](#use-it) · [Speed and accuracy](#speed-and-accuracy) ·
+[How it works](#how-it-works) · [Options](#options) · [Development](#development) · [Limits](#limits)
 
 ## Quick start
 
@@ -117,16 +35,52 @@ cpurun27 pull 27b                    # download only (~/.cpurun27/models, CPURUN
 
 The recommended model: 27b with 16 GB of RAM or more, 27b-1bit with 8 GB, 9b with 4 GB.
 
-From source (Rust):
-
-```bash
-git clone https://github.com/RiwRiwara/cpurun27 && cd cpurun27
-cargo build --release
-target/release/cpurun27 serve        # or: bash scripts/get_bonsai.sh && bash scripts/chat27.sh
-```
+Build from source: [Development](#development).
 
 The first start repacks the weights into `<model>.tl` next to the model (~6 GB for 27b, about 40 s). Later starts take
 seconds.
+
+## Models
+
+| | **[Ternary Bonsai 2.5 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)**<br>best answers | **[1-bit Bonsai 27B](https://huggingface.co/prism-ml/Bonsai-27B-gguf)**<br>least memory for 27B | Ternary Bonsai 2 9B<br>fastest |
+|---|---|---|---|
+| weights | −1, 0, +1 (1.76 bits) | −1, +1 (1.125 bits) | −1, 0, +1 |
+| built from | Qwen3.8-27B | Qwen3.6-27B | – |
+| file | 6.2 GB | 3.8 GB | 2.0 GB |
+| RAM in use | 7.2 GB | **4.3 GB** | 2.2 GB |
+| decode (tok/s) | 15.4–15.7 | 18.0–18.2 | 38–40 |
+| prompt processing (tok/s) | 62–65 | 67–70 | 178–201 |
+| decode on stock llama.cpp, CPU | 5.8–6.4 | 5.7–6.3 | – |
+| GSM8K, math | 94% | 94% | 94% |
+| HumanEval, Python code | **92%** | 87% | 87% |
+| MMLU, general knowledge | **82%** | 68% | 70% |
+| Thai O-NET | **58%** | 29% | 44% |
+| tool calls (24) | **24/24** | 22/24 | 23/24 |
+
+- **Ternary Bonsai 2.5 27B** is the default: the best answers, on par with Qwen3.5-9B in 4-bit
+  ([details](#accuracy-against-a-4-bit-9b)). It needs about 7.2 GB.
+- **1-bit Bonsai 27B** leaves room on an 8 GB Mac and is a little faster. It is as good at math, close
+  at code, and much weaker at general knowledge and Thai. It is built from an older Qwen (3.6).
+- **Ternary Bonsai 2 9B** is the light mode: 2.5x faster, and better than the 1-bit 27B at Thai.
+- Speed: ~500- and ~2000-token prompts, 128 tokens generated, 12 threads, Apple M6
+  ([more models](#more-models-speed-and-memory-only)). Accuracy: the same questions for each,
+  temperature 0 ([how](#accuracy-against-a-4-bit-9b)).
+
+### All models that run
+
+| model | RAM | status |
+|---|---|---|
+| Ternary Bonsai 2.5 27B (`PTQ1_0-mtp.gguf`) | ~7.5 GB | default, MTP head built in |
+| Ternary Bonsai 2 27B (`PTQ1_0.gguf`) | 6.7 GB | works (`bash scripts/get_bonsai.sh 2`); MTP needs a separate head file |
+| Ternary Bonsai 2 9B (`PTQ1_0.gguf`) | 2.5 GB | works, 33–39 tok/s |
+| Ternary Bonsai 2 4B (`PTQ1_0.gguf`) | 1.5 GB | works, ~68 tok/s; KL 0.003, top-1 99.5% vs ik_llama.cpp |
+| Ternary Bonsai 2 2B (`PTQ1_0.gguf`) | 0.8 GB | works, ~132 tok/s; KL 0.002, top-1 98.5% vs ik_llama.cpp |
+| 1-bit Bonsai 27B (`Q1_0.gguf`) | 4.3 GB | works, ~18 tok/s (no MTP head); KL 0.0001, top-1 100% vs stock llama.cpp. Own 1-bit kernel: RAM near the 3.8 GB file; GSM8K 94%, MMLU 68%, Thai O-NET 29%, HumanEval 87% (Bonsai 2.5 27B: 94 / 82 / 58 / 92) |
+
+The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwen3 0.6B–4B
+(safetensors, f32 / Q8 / Q4); that code is still here with its golden tests.
+
+## Use it
 
 <p align="center"><img src="docs/img/chat.png" alt="The chat page served by cpurun27" width="760"></p>
 
@@ -174,7 +128,36 @@ cd /path/to/your/project && opencode
 - OpenCode runs shell commands. Without `--auto` it asks before each one; with it, it may install
   packages (it ran `pip install --break-system-packages` in our test).
 
-## Results
+### Several requests at once
+
+The server answers up to 4 requests at the same time (`CPURUN_PARALLEL`, 1 = one at a time as
+before). Each step then reads the weights once for all of them, so the total speed goes up while
+each request runs slower: 4 requests on the M6 gave 1.4–1.75x the total tokens per second of one at
+a time (27B; 1.6x for 9B), with the same greedy answers. A single user gets the same speed as
+before, with speculation (MTP); an agent's side request (a chat title, a sub-task) is answered
+while the main one runs instead of waiting for it. Test: `bash bench/mac_parallel.sh`.
+
+## Speed and accuracy
+
+### Against other engines
+
+The same Ternary Bonsai 2.5 27B weights on cpurun27, llama.cpp and MLX:
+
+<p align="center"><img src="docs/img/race.gif" alt="The same prompt answered by cpurun27 on the CPU, llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU, replayed together" width="820"></p>
+<p align="center"><sub>Each engine ran alone on the same Mac with the same weights; the recordings are replayed together in real time.<br>On this prompt cpurun27 on the CPU finishes together with llama.cpp and MLX on the GPU, and all four write the same answer, word for word.</sub></p>
+
+- **~3x faster than llama.cpp on the CPU** with the same model file (15.8 vs 5.3 tok/s), in less
+  memory (7.3 vs 8.0 GB).
+- **Level with the GPU engines** without using the GPU: a little faster than MLX (15.8 vs 14.6 tok/s) and 91% of
+  llama.cpp on the Metal GPU (17.4 tok/s), in less memory than both. Prompt processing is where the
+  GPU stays far ahead (48–59 vs 220–290 tok/s).
+- **Same answers as llama.cpp:** next-token distributions match (KL 0.0007–0.0009, top-1 agreement
+  99.6–100%).
+- **Sized for 8 GB Macs:** 7.3–7.5 GB peak with a 16K context. Not yet tried on an 8 GB machine.
+
+<p align="center"><img src="docs/img/engine.svg" alt="Bonsai 27B decode speed, prompt processing and peak memory: cpurun27 on the CPU against llama.cpp on the CPU and on the Metal GPU, and MLX on the Metal GPU" width="820"></p>
+
+### Accuracy against a 4-bit 9B
 
 What fits in the memory of an 8 GB Mac, CPU only: Ternary Bonsai 27B on cpurun27, against a 9B model
 in the common 4-bit format on llama.cpp, and Ternary Bonsai 9B on cpurun27 as a light mode.
@@ -279,6 +262,47 @@ quality: a smaller or faster model is not a better one.
   `489b744` (December 2026); the Qwen3.5 9B numbers above are from it and are faster than the
   PrismML fork used in the quality table.
 
+### Test machine
+
+Every number in this README comes from one machine:
+
+| | |
+|---|---|
+| Computer | Mac mini (Mac18,5) |
+| Chip | Apple M6 |
+| CPU cores | 12: 2 super, 4 performance, 6 efficiency |
+| CPU features used | NEON `sdot`, `i8mm` (prefill GEMM), SME2 (prefill GEMM on M4 and later) |
+| Memory | 24 GB unified memory; cpurun27 uses about 7.4 GB of it |
+| GPU | not used by cpurun27 (the GPU engines are shown for comparison only) |
+| OS | macOS 27.0 |
+| Threads | all 12 unless a test says otherwise |
+
+How speed changes with the number of CPU threads (macOS places the threads; it fills the faster
+cores first):
+
+<p align="center"><img src="docs/img/threads.svg" alt="Decode and prompt processing speed of Bonsai 27B against the number of CPU threads, cpurun27 against llama.cpp on the CPU, with the GPU engines as reference lines" width="820"></p>
+
+| CPU threads | 2 | 4 | 6 | 8 | 12 |
+|---|---|---|---|---|---|
+| cpurun27 decode (tok/s) | 7.3 | 10.3 | 14.1 | 15.5 | 18.0 |
+| cpurun27 prompt processing (tok/s) | 30 | 46 | 54 | 57 | 58 |
+| llama.cpp CPU decode (tok/s) | 2.0 | 3.3 | 4.2 | 4.9 | 5.8 |
+
+- With **2 threads** cpurun27 already decodes faster than llama.cpp with all 12.
+- With **6 threads** (about the fast cores) it decodes as fast as MLX on the GPU.
+- Decode keeps rising up to 12 threads: it is limited by compute, not by memory bandwidth, so a
+  chip with more cores should be faster still. Prompt processing levels off from about 8 threads.
+- ~500-token prompt, 128 tokens generated. Data: [bench/compare/cpurun27-threads.json](bench/compare/cpurun27-threads.json),
+  [llama.cpp sweep](bench/compare/llama.cpp-cpu-threads.md).
+
+The same prompt on the CPU only, at 2 to 12 threads, against llama.cpp with all 12:
+
+<p align="center"><img src="docs/img/race-threads.gif" alt="The same prompt answered on the CPU only by cpurun27 at 12, 6, 4 and 2 threads and by llama.cpp at 12 threads, replayed together" width="820"></p>
+<p align="center"><sub>Each run alone on the CPU, no GPU, replayed together in real time. All five write the same answer, word for word.<br>cpurun27 with 2 threads (31.8 s) finishes before llama.cpp with 12 (42.4 s).</sub></p>
+
+Speeds vary by up to about ±10% from one run to the next on the same machine (heat, background
+work), so treat small differences between the tables and the replays as noise.
+
 ## How it works
 
 | | |
@@ -292,12 +316,9 @@ quality: a smaller or faster model is not a better one.
 | **Server** | `/v1/chat/completions` and `/v1/completions`, streaming, tool calls, `reasoning_content`, a thinking budget and `reasoning_effort`. |
 | **RAM report** | Every request logs where the memory goes: weights, K/V, recurrent state, MTP, other. |
 
-The full story, step by step with every measurement: [docs/DEVLOG.md](docs/DEVLOG.md).
-
-## Usage
+## Options
 
 ```bash
-cargo build --release
 M=models/bonsai-2.5-27b-mtp.gguf
 target/release/cpurun27 $M -m gen -t 0 -i "Explain how a CPU cache works."   # one prompt
 target/release/cpurun27 $M -m serve -P 8080                                  # server
@@ -331,21 +352,14 @@ target/release/cpurun27 $M -m eval                                           # K
 
 </details>
 
-## Models
+## Development
 
-| model | RAM | status |
-|---|---|---|
-| Ternary Bonsai 2.5 27B (`PTQ1_0-mtp.gguf`) | ~7.5 GB | default, MTP head built in |
-| Ternary Bonsai 2 27B (`PTQ1_0.gguf`) | 6.7 GB | works (`bash scripts/get_bonsai.sh 2`); MTP needs a separate head file |
-| Ternary Bonsai 2 9B (`PTQ1_0.gguf`) | 2.5 GB | works, 33–39 tok/s |
-| Ternary Bonsai 2 4B (`PTQ1_0.gguf`) | 1.5 GB | works, ~68 tok/s; KL 0.003, top-1 99.5% vs ik_llama.cpp |
-| Ternary Bonsai 2 2B (`PTQ1_0.gguf`) | 0.8 GB | works, ~132 tok/s; KL 0.002, top-1 98.5% vs ik_llama.cpp |
-| 1-bit Bonsai 27B (`Q1_0.gguf`) | 4.3 GB | works, ~18 tok/s (no MTP head); KL 0.0001, top-1 100% vs stock llama.cpp. Own 1-bit kernel: RAM near the 3.8 GB file; GSM8K 94%, MMLU 68%, Thai O-NET 29%, HumanEval 87% (Bonsai 2.5 27B: 94 / 82 / 58 / 92) |
-
-The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwen3 0.6B–4B
-(safetensors, f32 / Q8 / Q4); that code is still here with its golden tests.
-
-## Testing
+```bash
+git clone https://github.com/RiwRiwara/cpurun27 && cd cpurun27
+cargo build --release
+bash scripts/get_bonsai.sh     # Bonsai 2.5 27B into models/ (or: target/release/cpurun27 pull 27b)
+bash scripts/chat27.sh         # build, serve on :8080 and open the chat page
+```
 
 | | |
 |---|---|
@@ -356,7 +370,10 @@ The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwe
 | `bench/mac_long_decode.sh` | decode speed at a 12K-token context |
 | `bench/mac_compare.sh` | same model against llama.cpp on the CPU and the GPU (chart at the top); `ONLY=mlx` for MLX after `bench/mlx/setup.sh` |
 | `bench/race/` | the side-by-side recording at the top: `record.py` per engine, then `render.mjs` |
-| `bench/mac_eval.sh` | the three setups in [Results](#results) |
+| `bench/mac_eval.sh` | the three setups in [Accuracy](#accuracy-against-a-4-bit-9b) |
+
+What every script in [bench/](bench/README.md) and [scripts/](scripts/README.md) is for: their READMEs.
+The full story, step by step with every measurement: [docs/DEVLOG.md](docs/DEVLOG.md).
 
 ## Limits
 
@@ -369,10 +386,8 @@ The engine started from [llama2.c](https://github.com/karpathy/llama2.c) and Qwe
   llama.cpp, decode 47 tok/s instead of 5.8 with the portable code. Not measured on a real x86
   machine yet. No int8 GEMM for prompt processing on x86 (it uses the decode kernel, 8 tokens at a
   time), and the 1-bit kernel runs portable code there.
-- Up to 4 requests at once (`CPURUN_PARALLEL`). Each step then reads the weights once for all of
-  them: 4 requests on the M6 gave 1.4–1.75x the total tokens per second of one at a time (27B; 1.6x
-  for 9B), with identical greedy answers, while each request runs slower. A request reads its
-  prompt while the others wait, and speculation (MTP) runs only while a request is alone.
+- Several requests at once: a new request reads its prompt while the others wait, and
+  speculation (MTP) runs only while a request is alone ([details](#several-requests-at-once)).
 - Prompt processing on the CPU is ~5–6x slower than llama.cpp or MLX on the GPU: a 12K-token prompt takes ~5
   minutes the first time. The prompt cache makes repeats fast.
 - Speculation helps most on predictable text (code, reasoning) and little on free-form Thai.

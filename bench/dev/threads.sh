@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Thread sweep: median decode tok/s over several runs per thread count.
-# Usage: bash bench/threads.sh [model] [runs] [f32|q8]
-# Writes a markdown table to bench/results-<date>-<quant>.md
+# Usage: bash bench/dev/threads.sh [model] [runs] [f32|q8]
+# Writes a markdown table to bench/dev/results-<date>-<quant>.md
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 MODEL=${1:-models/stories110M.bin}
 RUNS=${2:-3}
 QUANT=${3:-f32}
@@ -22,7 +22,7 @@ CORES=$(for ((i = 0; i < LEVELS; i++)); do
   printf '%s=%s ' "$(sysctl -n "hw.perflevel$i.name" 2>/dev/null || echo "level$i")" "$(sysctl -n "hw.perflevel$i.physicalcpu" 2>/dev/null)"
 done)
 CHIP=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || uname -m)
-OUT="bench/results-$(date +%Y%m%d-%H%M)-$QUANT.md"
+OUT="bench/dev/results-$(date +%Y%m%d-%H%M)-$QUANT.md"
 
 run_once() { # $1 = threads -> prints decode tok/s and the time breakdown
   "$BIN" "$MODEL" -z models/tokenizer.bin -q "$QUANT" -t 0 -n 256 -i "Once upon a time" -j "$1" 2>&1 >/dev/null

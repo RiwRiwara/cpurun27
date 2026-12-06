@@ -2,7 +2,7 @@
 # What limits decode on this Mac? P/E cores, DRAM bandwidth, TL kernel hot vs streamed, fork-join
 # cost, and decode/prefill speed vs thread count (-j). Log: bench/mac/probe-latest.log
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/probe-$(date +%Y%m%d-%H%M%S).log"
 MODEL="${MODEL:-models/bonsai-2.5-27b-mtp.gguf}"

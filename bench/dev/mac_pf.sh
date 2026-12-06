@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Software prefetch in the decode (TL) kernel: CPURUN_PF = blocks ahead (0 = off). Log: bench/mac/pf-latest.log
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/pf-$(date +%Y%m%d-%H%M%S).log"
 MODEL="${MODEL:-models/bonsai-2.5-27b-mtp.gguf}"

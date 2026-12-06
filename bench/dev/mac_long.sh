@@ -2,7 +2,7 @@
 # Long-prompt prefill (~12k tokens): time split (matmuls / attention / DeltaNet / rest), recall of a
 # fact in the middle, and accuracy of the batched path. Log: bench/mac/long-latest.log
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/long-$(date +%Y%m%d-%H%M%S).log"
 MODEL="${MODEL:-models/bonsai-2.5-27b-mtp.gguf}"

@@ -2,7 +2,7 @@
 # int8 K/V cache (default) vs f16: quality (eval KL), decode speed, and a ~12k-token prompt
 # (beyond the old 8192 limit) with a fact buried in the middle. Log: bench/mac/kv-latest.log
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/kv-$(date +%Y%m%d-%H%M%S).log"
 MODEL="${MODEL:-models/bonsai-2.5-27b-mtp.gguf}"

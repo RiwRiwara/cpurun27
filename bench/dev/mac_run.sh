@@ -3,12 +3,12 @@
 # Everything is written to bench/mac/<timestamp>.log and bench/mac/latest.log,
 # so the results can be read straight from the folder (no copy-paste needed).
 #
-# Usage: bash bench/mac_run.sh            # full run
-#        bash bench/mac_run.sh quick      # build + tests + golden only
+# Usage: bash bench/dev/mac_run.sh            # full run
+#        bash bench/dev/mac_run.sh quick      # build + tests + golden only
 # Golden data for a model is made once with HF transformers (needs scripts/setup_py.sh first);
 # this script creates it automatically for every models/qwen3-* directory that lacks it.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/$(date +%Y%m%d-%H%M%S).log"
 MODE=${1:-full}

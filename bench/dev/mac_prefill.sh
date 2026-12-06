@@ -2,7 +2,7 @@
 # Prefill speed on the 27B: TL kernel (8 tokens per step) vs SMMLA GEMM (tlmm.rs, 64 per step),
 # plus accuracy of the batched path. Log: bench/mac/prefill-latest.log
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 mkdir -p bench/mac
 LOG="bench/mac/prefill-$(date +%Y%m%d-%H%M%S).log"
 MODEL="${MODEL:-models/bonsai-2.5-27b-mtp.gguf}"
