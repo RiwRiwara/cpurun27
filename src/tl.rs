@@ -246,11 +246,79 @@ pub fn matmul8(packed: &[u8], rows: usize, cols: usize, tables: &[u8], x: &XQ, o
         #[cfg(not(target_arch = "aarch64"))]
         for g in 0..ng {
             let gp = &packed[(g0 + g) * gbytes..(g0 + g + 1) * gbytes];
+            #[cfg(target_arch = "x86_64")]
+            if x86::available() {
+                // SAFETY: AVX2/FMA/F16C present; tables and scales cover nb blocks, 16 outputs
+                unsafe { x86::group_tok::<1>(gp, [tables.as_ptr()], [xs.as_ptr()], nb, [o[g * ROWS..].as_mut_ptr()]) };
+                continue;
+            }
             let mut r = [0f32; ROWS];
             group_ref(gp, x, nb, &mut r);
             o[g * ROWS..(g + 1) * ROWS].copy_from_slice(&r);
         }
     });
+}
+
+/// x86-64 kernel (AVX2 + FMA + F16C, chosen at run time): the NEON `tbl` lookup becomes `pshufb`,
+/// two triples per 256-bit register (one per 128-bit lane), same int8 tables and int16 block sums.
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod x86 {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    pub fn available() -> bool {
+        static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *F.get_or_init(|| {
+            is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c")
+                && !std::env::var("CPURUN_NO_AVX2").is_ok_and(|v| v == "1")
+        })
+    }
+
+    /// One 16-row group against T tokens: outs[u][0..16] = rows of the product for token u.
+    /// tabs[u]: token u's tables (`table8_block` layout, nb blocks), xs[u]: its per-block scales.
+    #[target_feature(enable = "avx2,fma,f16c")]
+    pub unsafe fn group_tok<const T: usize>(g: &[u8], tabs: [*const u8; T], xs: [*const f32; T], nb: usize, outs: [*mut f32; T]) {
+        debug_assert!(g.len() >= nb * BLOCK_BYTES);
+        let lo4 = _mm256_set1_epi8(0x0f);
+        let mut facc = [[_mm256_setzero_ps(); 2]; T];
+        for b in 0..nb {
+            let ob = g.as_ptr().add(b * BLOCK_BYTES);
+            let mut acc = [_mm256_setzero_si256(); T];
+            for k in 0..TRIPLES / 2 {
+                // codes of triples 2k (low nibbles) and 2k+1 (high nibbles), 16 rows each
+                let cv = _mm_loadu_si128(ob.add(k * 16) as *const __m128i);
+                let cw = _mm256_set_m128i(_mm_srli_epi16(cv, 4), cv);
+                let idx = _mm256_and_si256(cw, lo4);
+                // sign bits: byte r of group (t/8), bit t%8; both triples share the byte vector
+                let t0 = 2 * k;
+                let sv = _mm_loadu_si128(ob.add(SIGN_OFF + (t0 / 8) * 16) as *const __m128i);
+                let sw = _mm256_set_m128i(sv, sv);
+                let bit = _mm256_set_m128i(_mm_set1_epi8((1u8 << ((t0 + 1) % 8)) as i8), _mm_set1_epi8((1u8 << (t0 % 8)) as i8));
+                let neg = _mm256_cmpeq_epi8(_mm256_and_si256(sw, bit), bit);
+                for u in 0..T {
+                    let tp = tabs[u].add((b * TRIPLES + t0) * TABLE8_BYTES);
+                    let tab = _mm256_set_m128i(_mm_loadu_si128(tp.add(TABLE8_BYTES) as *const __m128i), _mm_loadu_si128(tp as *const __m128i));
+                    let v = _mm256_shuffle_epi8(tab, idx);
+                    let v = _mm256_sub_epi8(_mm256_xor_si256(v, neg), neg); // negate where the sign bit is set
+                    let s = _mm256_add_epi16(_mm256_cvtepi8_epi16(_mm256_castsi256_si128(v)), _mm256_cvtepi8_epi16(_mm256_extracti128_si256(v, 1)));
+                    acc[u] = _mm256_add_epi16(acc[u], s);
+                }
+            }
+            let d0 = _mm256_cvtph_ps(_mm_loadu_si128(ob.add(SCALE_OFF) as *const __m128i));
+            let d1 = _mm256_cvtph_ps(_mm_loadu_si128(ob.add(SCALE_OFF + 16) as *const __m128i));
+            for u in 0..T {
+                let x = _mm256_set1_ps(*xs[u].add(b));
+                let a0 = _mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(_mm256_castsi256_si128(acc[u])));
+                let a1 = _mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(_mm256_extracti128_si256(acc[u], 1)));
+                facc[u][0] = _mm256_fmadd_ps(a0, _mm256_mul_ps(d0, x), facc[u][0]);
+                facc[u][1] = _mm256_fmadd_ps(a1, _mm256_mul_ps(d1, x), facc[u][1]);
+            }
+        }
+        for u in 0..T {
+            _mm256_storeu_ps(outs[u], facc[u][0]);
+            _mm256_storeu_ps(outs[u].add(8), facc[u][1]);
+        }
+    }
 }
 
 /// Several tokens at once (batched prefill / speculative verify), int8 tables: indices are decoded
@@ -374,7 +442,19 @@ pub fn matmul_tok(mats: &[(&[u8], usize)], cols: usize, tables: &[u8], tsize: us
                         unsafe {
                             groups_neon8_tok::<$G, $T>(groups, tabs, xsp, nb, op)
                         };
+                        #[cfg(target_arch = "x86_64")]
+                        let simd = x86::available();
+                        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+                        let simd = false;
+                        #[cfg(target_arch = "x86_64")]
+                        if simd {
+                            for (k, grp) in groups.iter().enumerate() {
+                                // SAFETY: AVX2/FMA/F16C present; row block k of each token's output
+                                unsafe { x86::group_tok::<$T>(grp, tabs, xsp, nb, std::array::from_fn(|u| op[u].add(k * ROWS))) };
+                            }
+                        }
                         #[cfg(not(target_arch = "aarch64"))]
+                        if !simd {
                         for (k, grp) in groups.iter().enumerate() {
                             for u in 0..$T {
                                 // SAFETY: tables/scales of token t0+u (nb blocks); output row block as above
@@ -385,6 +465,7 @@ pub fn matmul_tok(mats: &[(&[u8], usize)], cols: usize, tables: &[u8], tsize: us
                                     group_tab_ref(grp, tab, x, nb, o);
                                 }
                             }
+                        }
                         }
                     }};
                 }

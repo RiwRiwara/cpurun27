@@ -1,4 +1,4 @@
-//! cpurun27 — a small LLM inference engine for Apple Silicon.
+//! cpurun27 — a small LLM inference engine for Apple Silicon (and Linux, arm64 and x86-64).
 //!
 //! Usage: cpurun27 <model> [options]
 //!   <model>     llama2.c .bin file, or a Hugging Face model directory (config.json + model.safetensors)
@@ -22,6 +22,8 @@
 //!   -m spec     speculative vs plain greedy: same tokens? how much faster? (needs -d)
 //!   -m eval     KL(HF || ours) and top-1 agreement over ~1k tokens (<dir>/golden_eval.bin from scripts/eval_qwen.py)
 //!   -m calib    record activation statistics on built-in text -> <dir>/imatrix.bin (used by -q q4)
+// Much of the code is aarch64 kernels and their helpers; other targets build the portable paths.
+#![cfg_attr(not(target_arch = "aarch64"), allow(dead_code, unused_variables, unreachable_code))]
 
 mod b1;
 mod calib_text;

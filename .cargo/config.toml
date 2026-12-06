@@ -1,0 +1,5 @@
+# x86-64 builds assume AVX2 + FMA + F16C (x86-64-v3: Intel Haswell / AMD Zen and later) so that the
+# float code (attention, norms, DeltaNet) is vectorized with them too. For older CPUs build with
+#   RUSTFLAGS="-C target-cpu=x86-64" cargo build --release
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
