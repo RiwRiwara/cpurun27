@@ -350,13 +350,25 @@ impl Mat {
 pub fn fwht_blocks(x: &mut [f32], block: usize) {
     let scale = 1.0 / (block as f32).sqrt();
     for b in x.chunks_exact_mut(block) {
+        // h = 1 and 2 together (radix 4), then contiguous halves that LLVM vectorizes
         let mut h = 1;
+        if block % 4 == 0 {
+            for c in b.chunks_exact_mut(4) {
+                let (a0, a1, a2, a3) = (c[0] + c[1], c[0] - c[1], c[2] + c[3], c[2] - c[3]);
+                c[0] = a0 + a2;
+                c[1] = a1 + a3;
+                c[2] = a0 - a2;
+                c[3] = a1 - a3;
+            }
+            h = 4;
+        }
         while h < block {
-            for i in (0..block).step_by(2 * h) {
-                for j in i..i + h {
-                    let (a, c) = (b[j], b[j + h]);
-                    b[j] = a + c;
-                    b[j + h] = a - c;
+            for c in b.chunks_exact_mut(2 * h) {
+                let (lo, hi) = c.split_at_mut(h);
+                for (a, c) in lo.iter_mut().zip(hi.iter_mut()) {
+                    let (u, v) = (*a, *c);
+                    *a = u + v;
+                    *c = u - v;
                 }
             }
             h *= 2;
@@ -666,6 +678,100 @@ unsafe fn scores_mm(qpk: &[i8], sqv: &[f32], kpk: &[i8], skv: &[f32], nqp: usize
     }
 }
 
+/// exp(x) for 4 lanes (Cephes expf polynomial, ~1 ulp); exp(-inf) = 0.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+unsafe fn exp_neon(x: std::arch::aarch64::float32x4_t) -> std::arch::aarch64::float32x4_t {
+    use std::arch::aarch64::*;
+    let zero = vcltq_f32(x, vdupq_n_f32(-87.3));
+    let x = vminq_f32(vmaxq_f32(x, vdupq_n_f32(-87.3)), vdupq_n_f32(88.3));
+    let n = vrndnq_f32(vmulq_f32(x, vdupq_n_f32(std::f32::consts::LOG2_E)));
+    let r = vfmsq_f32(vfmsq_f32(x, n, vdupq_n_f32(0.693359375)), n, vdupq_n_f32(-2.12194440e-4));
+    let mut p = vdupq_n_f32(1.9875691500e-4);
+    for c in [1.3981999507e-3, 8.3334519073e-3, 4.1665795894e-2, 1.6666665459e-1, 5.0000001201e-1] {
+        p = vfmaq_f32(vdupq_n_f32(c), p, r);
+    }
+    let e = vaddq_f32(vfmaq_f32(r, vmulq_f32(r, r), p), vdupq_n_f32(1.0));
+    let scale = vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(n), vdupq_n_s32(127))));
+    vreinterpretq_f32_u32(vbicq_u32(vreinterpretq_u32_f32(vmulq_f32(e, scale)), zero))
+}
+
+/// SME for the P·V product of prefill attention (CPURUN_ATTN_SME=0: NEON).
+fn attn_sme() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| crate::tlmm::sme::available() && !std::env::var("CPURUN_ATTN_SME").is_ok_and(|v| v == "0"))
+}
+
+/// out[16 x 64] (+)= Σ_r p[r][0..16] ⊗ v[r][0..64] with SME FMOPA (f32, four 16x16 ZA tiles).
+/// Strides in bytes; `acc`: add to `out` instead of overwriting it. n >= 1.
+#[cfg(target_arch = "aarch64")]
+#[inline(never)]
+unsafe fn sme_pv(p: *const f32, ps: usize, v: *const f32, vs: usize, n: usize, out: *mut f32, os: usize, acc: bool) {
+    std::arch::asm!(
+        ".arch_extension sme2",
+        "smstart",
+        "ptrue p0.s",
+        "ptrue pn8.s",
+        "zero {{za}}",
+        "cbz {acc}, 2f",
+        "mov w12, #0",
+        "mov x13, {o}",
+        "1:",
+        "ld1w {{za0h.s[w12, 0]}}, p0/z, [x13]",
+        "add x14, x13, #64",
+        "ld1w {{za1h.s[w12, 0]}}, p0/z, [x14]",
+        "add x14, x13, #128",
+        "ld1w {{za2h.s[w12, 0]}}, p0/z, [x14]",
+        "add x14, x13, #192",
+        "ld1w {{za3h.s[w12, 0]}}, p0/z, [x14]",
+        "add x13, x13, {os}",
+        "add w12, w12, #1",
+        "cmp w12, #16",
+        "b.ne 1b",
+        "2:",
+        "ld1w {{z0.s}}, p0/z, [{p}]",
+        "ld1w {{z4.s-z7.s}}, pn8/z, [{v}]",
+        "add {p}, {p}, {ps}",
+        "add {v}, {v}, {vs}",
+        "fmopa za0.s, p0/m, p0/m, z0.s, z4.s",
+        "fmopa za1.s, p0/m, p0/m, z0.s, z5.s",
+        "fmopa za2.s, p0/m, p0/m, z0.s, z6.s",
+        "fmopa za3.s, p0/m, p0/m, z0.s, z7.s",
+        "subs {n}, {n}, #1",
+        "b.ne 2b",
+        "mov w12, #0",
+        "mov x13, {o}",
+        "3:",
+        "st1w {{za0h.s[w12, 0]}}, p0, [x13]",
+        "add x14, x13, #64",
+        "st1w {{za1h.s[w12, 0]}}, p0, [x14]",
+        "add x14, x13, #128",
+        "st1w {{za2h.s[w12, 0]}}, p0, [x14]",
+        "add x14, x13, #192",
+        "st1w {{za3h.s[w12, 0]}}, p0, [x14]",
+        "add x13, x13, {os}",
+        "add w12, w12, #1",
+        "cmp w12, #16",
+        "b.ne 3b",
+        "smstop",
+        p = inout(reg) p => _,
+        ps = in(reg) ps,
+        v = inout(reg) v => _,
+        vs = in(reg) vs,
+        n = inout(reg) n => _,
+        o = in(reg) out,
+        os = in(reg) os,
+        acc = in(reg) acc as u64,
+        out("x12") _, out("x13") _, out("x14") _,
+        out("p0") _, out("p8") _,
+        out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
+        out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
+        out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
+        out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,
+        options(nostack),
+    );
+}
+
 /// Prefill attention as small matrix products. One task = (kv head, TB tokens): its
 /// nq = TB·group queries share every K/V row. Scores S[p][q] = K·Q in 4x4 register tiles, softmax
 /// per query, then O[q] = Σ_p S[p][q] V[p] in tiles of 4 queries x 16 dims. K/V rows are converted
@@ -673,7 +779,7 @@ unsafe fn scores_mm(qpk: &[i8], sqv: &[f32], kpk: &[i8], skv: &[f32], nqp: usize
 #[cfg(target_arch = "aarch64")]
 fn attn_grouped(q: &[f32], kc: KvView, vc: KvView, att: &mut [f32], sh: AttnShape, scale: f32, group: usize) {
     use std::arch::aarch64::*;
-    const TB: usize = 4;
+    const TB: usize = 16;
     const PB: usize = 64;
     let AttnShape { nt, nh, nkv, hd, kv_dim, pos0 } = sh;
     let attp = att.as_mut_ptr() as usize;
@@ -685,7 +791,9 @@ fn attn_grouped(q: &[f32], kc: KvView, vc: KvView, att: &mut [f32], sh: AttnShap
         let np = pos0 + t1; // rows 0..np
         let queries: Vec<(usize, usize)> = (t0..t1).flat_map(|t| (g * group..(g + 1) * group).map(move |hh| (t, hh))).collect();
         let nq = queries.len();
-        let nq4 = nq.div_ceil(4) * 4;
+        let use_sme = hd % 64 == 0 && attn_sme();
+        // queries padded to 16 for SME tiles (4 otherwise)
+        let nq4 = if use_sme { nq.div_ceil(16) * 16 } else { nq.div_ceil(4) * 4 };
         let mut qb = vec![0f32; nq4 * hd];
         for (qi, &(t, hh)) in queries.iter().enumerate() {
             qb[qi * hd..(qi + 1) * hd].copy_from_slice(&q[t * nh * hd + hh * hd..t * nh * hd + (hh + 1) * hd]);
@@ -784,21 +892,63 @@ fn attn_grouped(q: &[f32], kc: KvView, vc: KvView, att: &mut [f32], sh: AttnShap
                 }
             }
         }
-        // causal mask + softmax per query (column of sc)
-        let mut col = vec![0f32; np];
-        for (qi, &(t, _)) in queries.iter().enumerate() {
-            let lim = pos0 + t + 1;
-            for p in 0..lim {
-                col[p] = sc[p * nq4 + qi];
+        // causal softmax, row by row across all queries (contiguous): rows below `full` are seen by
+        // every query of the block; the last rows only by the later tokens (masked to -inf). The
+        // 1/sum is applied to the output.
+        let full = (pos0 + t0 + 1).min(np);
+        let lim: Vec<usize> = (0..nq4).map(|qi| queries.get(qi).map_or(0, |&(t, _)| pos0 + t + 1)).collect();
+        for p in full..np {
+            for qi in 0..nq4 {
+                if p >= lim[qi] {
+                    sc[p * nq4 + qi] = f32::NEG_INFINITY;
+                }
             }
-            softmax(&mut col[..lim]);
+        }
+        let mut mx = vec![f32::NEG_INFINITY; nq4];
+        let mut sum = vec![0f32; nq4];
+        unsafe {
             for p in 0..np {
-                sc[p * nq4 + qi] = if p < lim { col[p] } else { 0.0 };
+                let row = sc.as_ptr().add(p * nq4);
+                for q4 in (0..nq4).step_by(4) {
+                    let m = mx.as_mut_ptr().add(q4);
+                    vst1q_f32(m, vmaxq_f32(vld1q_f32(m), vld1q_f32(row.add(q4))));
+                }
+            }
+            for p in 0..np {
+                let row = sc.as_mut_ptr().add(p * nq4);
+                for q4 in (0..nq4).step_by(4) {
+                    let e = exp_neon(vsubq_f32(vld1q_f32(row.add(q4)), vld1q_f32(mx.as_ptr().add(q4))));
+                    vst1q_f32(row.add(q4), e);
+                    let sp = sum.as_mut_ptr().add(q4);
+                    vst1q_f32(sp, vaddq_f32(vld1q_f32(sp), e));
+                }
             }
         }
         // O = S^T V
         let mut out = vec![0f32; nq4 * hd];
+        if use_sme {
+            // V rows to f32 in blocks of VB, then per (16 queries, 64 dims) one SME call over the block
+            const VB: usize = 512;
+            let mut vb = vec![0f32; VB.min(np) * hd];
+            for (bi, pb) in (0..np).step_by(VB).enumerate() {
+                let n = VB.min(np - pb);
+                for r in 0..n {
+                    vc.row(&mut vb[r * hd..(r + 1) * hd], (pb + r) * kv_dim + kvh);
+                }
+                for q0 in (0..nq4).step_by(16) {
+                    for d0 in (0..hd).step_by(64) {
+                        unsafe {
+                            sme_pv(sc.as_ptr().add(pb * nq4 + q0), nq4 * 4, vb.as_ptr().add(d0), hd * 4, n,
+                                out.as_mut_ptr().add(q0 * hd + d0), hd * 4, bi > 0)
+                        };
+                    }
+                }
+            }
+        }
         for pb in (0..np).step_by(PB) {
+            if use_sme {
+                break;
+            }
             let n = PB.min(np - pb);
             for r in 0..n {
                 vc.row(&mut buf[r * hd..(r + 1) * hd], (pb + r) * kv_dim + kvh);
@@ -829,9 +979,83 @@ fn attn_grouped(q: &[f32], kc: KvView, vc: KvView, att: &mut [f32], sh: AttnShap
         for (qi, &(t, hh)) in queries.iter().enumerate() {
             // SAFETY: each (token, head) output belongs to exactly one task
             let dst = unsafe { std::slice::from_raw_parts_mut((attp as *mut f32).add(t * nh * hd + hh * hd), hd) };
-            dst.copy_from_slice(&out[qi * hd..(qi + 1) * hd]);
+            let inv = 1.0 / sum[qi];
+            for (d, &v) in dst.iter_mut().zip(&out[qi * hd..(qi + 1) * hd]) {
+                *d = v * inv;
+            }
         }
     });
+}
+
+/// x = x·sigmoid(x) in place.
+fn silu_inplace(x: &mut [f32]) {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use std::arch::aarch64::*;
+        let n4 = x.len() / 4 * 4;
+        let one = vdupq_n_f32(1.0);
+        for i in (0..n4).step_by(4) {
+            let p = x.as_mut_ptr().add(i);
+            let v = vld1q_f32(p);
+            vst1q_f32(p, vdivq_f32(v, vaddq_f32(one, exp_neon(vnegq_f32(v)))));
+        }
+        for v in &mut x[n4..] {
+            *v /= 1.0 + (-*v).exp();
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    for v in x.iter_mut() {
+        *v /= 1.0 + (-*v).exp();
+    }
+}
+
+/// One delta-rule step over a dv x dk state (rows of dk): per row r, sk = S_r·k, sq = S_r·q,
+/// d = (v_r - decay·sk)·β, S_r = decay·S_r + d·k, out_r = (decay·sq + d·kq)·scale.
+/// NEON: 8 rows at a time, 16 independent accumulators.
+#[allow(clippy::too_many_arguments)]
+fn delta_rows(s: &mut [f32], dk: usize, dv: usize, k: &[f32], q: &[f32], v: &[f32], decay: f32, b: f32, kq: f32, scale: f32, out: &mut [f32]) {
+    #[cfg(target_arch = "aarch64")]
+    if dv % 8 == 0 && dk % 4 == 0 {
+        use std::arch::aarch64::*;
+        unsafe {
+            let (kp, qp) = (k.as_ptr(), q.as_ptr());
+            let dec = vdupq_n_f32(decay);
+            for r0 in (0..dv).step_by(8) {
+                let base = s.as_mut_ptr().add(r0 * dk);
+                let mut ak = [vdupq_n_f32(0.0); 8];
+                let mut aq = [vdupq_n_f32(0.0); 8];
+                for c in (0..dk).step_by(4) {
+                    let (k4, q4) = (vld1q_f32(kp.add(c)), vld1q_f32(qp.add(c)));
+                    for i in 0..8 {
+                        let x = vld1q_f32(base.add(i * dk + c));
+                        ak[i] = vfmaq_f32(ak[i], x, k4);
+                        aq[i] = vfmaq_f32(aq[i], x, q4);
+                    }
+                }
+                let mut d = [0f32; 8];
+                for i in 0..8 {
+                    let (sk, sq) = (vaddvq_f32(ak[i]), vaddvq_f32(aq[i]));
+                    d[i] = (v[r0 + i] - decay * sk) * b;
+                    out[r0 + i] = (decay * sq + d[i] * kq) * scale;
+                }
+                for c in (0..dk).step_by(4) {
+                    let k4 = vld1q_f32(kp.add(c));
+                    for i in 0..8 {
+                        let p = base.add(i * dk + c);
+                        vst1q_f32(p, vfmaq_n_f32(vmulq_f32(vld1q_f32(p), dec), k4, d[i]));
+                    }
+                }
+            }
+            return;
+        }
+    }
+    for r in 0..dv {
+        let row = &mut s[r * dk..(r + 1) * dk];
+        let (sk, sq) = dot2(row, k, q);
+        let d = (v[r] - decay * sk) * b;
+        decay_axpy(row, decay, d, k);
+        out[r] = (decay * sq + d * kq) * scale;
+    }
 }
 
 /// (s·a, s·b) in one pass over s (8 accumulators each, vectorized by LLVM).
@@ -2873,7 +3097,6 @@ impl Qwen35 {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn full_attn_b(&mut self, wq: &Mat, wk: &Mat, wv: &Mat, wo: &Mat, q_norm: &[f32], k_norm: &[f32], slot: usize, h: &[f32], o: &mut [f32], pos0: usize, nt: usize,
                    mut multi: Option<(&[usize], &mut [&mut SeqState])>) {
         let c = &self.cfg;
@@ -2962,24 +3185,37 @@ impl Qwen35 {
         let st_all = &mut self.conv_state[slot * (ck - 1) * ch..(slot + 1) * (ck - 1) * ch];
         let mut cv = vec![0f32; n * ch];
         {
-            // window per channel: previous ck-1 inputs (state, then earlier tokens)
+            // token by token over contiguous channels: s = w[ck-1]·x_t + Σ_j w[j]·x_(t-(ck-1)+j)
+            // (the same order as one channel at a time), then SiLU
             let st = &*st_all;
-            let cvp = cv.as_mut_ptr() as usize;
-            let conv_ch = |cc: usize| {
-                let w = &conv[cc * ck..(cc + 1) * ck];
-                for t in 0..n {
-                    let mut s = w[ck - 1] * mixed[t * ch + cc];
-                    for j in 0..ck - 1 {
-                        // input j steps before the newest of the window: index (t - (ck-1) + j)
-                        let idx = t as isize - (ck - 1) as isize + j as isize;
-                        let xin = if idx >= 0 { mixed[idx as usize * ch + cc] } else { st[(idx + (ck - 1) as isize) as usize * ch + cc] };
-                        s += w[j] * xin;
-                    }
-                    // SAFETY: each task writes only its own channel cc
-                    unsafe { *(cvp as *mut f32).add(t * ch + cc) = s / (1.0 + (-s).exp()) };
+            let mut wt = vec![0f32; ck * ch]; // [j][channel]
+            for cc in 0..ch {
+                for j in 0..ck {
+                    wt[j * ch + cc] = conv[cc * ck + j];
                 }
+            }
+            let wt = &wt;
+            let conv_tok = |t: usize, out: &mut [f32]| {
+                let wl = &wt[(ck - 1) * ch..ck * ch];
+                for ((o, &w), &x) in out.iter_mut().zip(wl).zip(&mixed[t * ch..(t + 1) * ch]) {
+                    *o = w * x;
+                }
+                for j in 0..ck - 1 {
+                    let idx = t as isize - (ck - 1) as isize + j as isize;
+                    let xin = if idx >= 0 { &mixed[idx as usize * ch..(idx as usize + 1) * ch] } else { &st[(idx + (ck - 1) as isize) as usize * ch..][..ch] };
+                    for ((o, &w), &x) in out.iter_mut().zip(&wt[j * ch..(j + 1) * ch]).zip(xin) {
+                        *o += w * x;
+                    }
+                }
+                silu_inplace(out);
             };
-            crate::spin::par_for_if(n < SMALL_BATCH, ch.div_ceil(256), |b| (b * 256..((b + 1) * 256).min(ch)).for_each(conv_ch));
+            if n >= SMALL_BATCH {
+                cv.par_chunks_mut(ch).enumerate().for_each(|(t, out)| conv_tok(t, out));
+            } else {
+                for (t, out) in cv.chunks_mut(ch).enumerate() {
+                    conv_tok(t, out);
+                }
+            }
         }
         if !scratch {
             // new state = last ck-1 inputs of [state ; tokens]
@@ -3028,14 +3264,9 @@ impl Qwen35 {
                 // delta rule, two passes over the state instead of four:
                 //   S' = decay·S + d kᵀ with d = (v - decay·S k)·β,  out = S' q = decay·S q + d (k·q)
                 let kq = dot(kv, qh);
-                for r in 0..dv {
-                    let row = &mut s[r * dk..(r + 1) * dk];
-                    let (sk, sq) = dot2(row, kv, qh);
-                    let d = (vv[r] - decay * sk) * b;
-                    decay_axpy(row, decay, d, kv);
-                    // SAFETY: head j writes only its own dv outputs of each token
-                    unsafe { *(corep as *mut f32).add(t * nv * dv + j * dv + r) = (decay * sq + d * kq) * scale };
-                }
+                // SAFETY: head j writes only its own dv outputs of token t
+                let out = unsafe { std::slice::from_raw_parts_mut((corep as *mut f32).add(t * nv * dv + j * dv), dv) };
+                delta_rows(s, dk, dv, kv, qh, vv, decay, b, kq, scale, out);
             }
         });
     }
@@ -3275,7 +3506,7 @@ mod tests {
     #[test]
     fn attention_modes_agree() {
         for q8 in [false, true] {
-            for (pos0, nt) in [(37, 9), (130, 6)] {
+            for (pos0, nt) in [(37, 9), (130, 6), (1100, 40)] {
                 let (q, kc, vc, sh) = attn_case(pos0, nt, q8);
                 let a = run_attn(&q, &kc, &vc, sh, 0);
                 let b = run_attn(&q, &kc, &vc, sh, 1);

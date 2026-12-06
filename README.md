@@ -348,6 +348,7 @@ target/release/cpurun27 $M -m eval                                           # K
 | `CPURUN_PARALLEL=4` | requests served at once (1 = one at a time, queued); ~0.2–0.4 GB more RAM per extra request for 27B |
 | `CPURUN_KV=f16` | f16 K/V cache instead of int8 |
 | `CPURUN_ATTN_DEC=0` | previous decode attention path |
+| `CPURUN_ATTN_SME=0` | prompt attention without SME (NEON only) |
 | `CPURUN_B1_SPLIT=0` | 1-bit models: faster int8 input (~+30% decode, KL 0.004 instead of 0.0001) |
 
 </details>
