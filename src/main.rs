@@ -26,6 +26,7 @@
 #![cfg_attr(not(target_arch = "aarch64"), allow(dead_code, unused_variables, unreachable_code))]
 
 mod b1;
+mod hub;
 mod calib_text;
 mod gguf;
 mod qwen35;
@@ -182,9 +183,13 @@ fn open_codec(path: &str, tok_path: &str, vocab_size: usize) -> text::Codec {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        usage();
+        println!("{}", hub::HELP);
+        std::process::exit(1);
+    }
+    if let Some(a) = hub::command(&args) {
+        args = a;
     }
     let checkpoint = &args[1];
     let mut tok_path = "tokenizer.bin".to_string();
@@ -249,6 +254,7 @@ fn main() {
 
     match mode.as_str() {
         "gen" if is_gguf(checkpoint) => return gen_q35(checkpoint, &prompt, steps, draft_path.as_deref(), spec_k),
+        "run" if is_gguf(checkpoint) => return run_q35(checkpoint, &prompt, steps),
         "batch" if is_gguf(checkpoint) => return check_q35_batch(checkpoint, &prompt),
         "specbench" if is_gguf(checkpoint) => return spec_bench(checkpoint, draft_path.as_deref()),
         "template" => {
@@ -1019,6 +1025,53 @@ fn gen_q35(checkpoint: &str, prompt: &str, steps: usize, mtp: Option<&str>, k: u
         100.0 * tm / all, 100.0 * fm / all, 100.0 * (all - tm - fm) / all);
     eprintln!("---\nprompt {} tok in {:.2}s ({:.2} tok/s) | generated {gen} tok, decode {:.2} tok/s | peak RSS {:.0} MB",
         ids.len(), pre, ids.len() as f64 / pre, (gen.max(1) - 1) as f64 / dec.max(1e-9), peak_rss_mb());
+}
+
+/// `cpurun27 run`: the answer only (greedy; speculative with the model's own MTP head when it has
+/// one), and one line of speed on stderr.
+fn run_q35(checkpoint: &str, prompt: &str, steps: usize) {
+    let mut m = open_q35(checkpoint);
+    let vocab = q35_vocab(&m);
+    let own_head = std::env::var("CPURUN_MTP").map_or(true, |v| v != "0") && m.gguf.u("qwen35.nextn_predict_layers").unwrap_or(0) > 0;
+    if own_head {
+        if let Err(e) = m.load_mtp(Path::new(checkpoint)) {
+            eprintln!("MTP head: {e} (continuing without)");
+        }
+    }
+    let ids = q35_prompt(&m, prompt);
+    let n_new = if steps == 256 { 4096 } else if steps == 0 { m.cfg.seq_len } else { steps };
+    let mut out = std::io::stdout().lock();
+    let t = Instant::now();
+    let (n, pre) = if m.has_mtp() {
+        let st = m.generate_spec(&ids, n_new, None, |t| {
+            if t != 248046 {
+                out.write_all(&vocab[t]).unwrap();
+                out.flush().unwrap();
+            }
+            t != 248046
+        });
+        (st.produced, st.prefill_s)
+    } else {
+        let mut logits = m.prefill(&ids, 0).to_vec();
+        let pre = t.elapsed().as_secs_f64();
+        let mut pos = ids.len();
+        let mut n = 0;
+        while n < n_new && pos + 1 < m.cfg.seq_len {
+            let nx = argmax(&logits);
+            n += 1;
+            if nx == 248046 {
+                break;
+            }
+            out.write_all(&vocab[nx]).unwrap();
+            out.flush().unwrap();
+            logits = m.forward(nx, pos).to_vec();
+            pos += 1;
+        }
+        (n, pre)
+    };
+    let dec = t.elapsed().as_secs_f64() - pre;
+    writeln!(out).unwrap();
+    eprintln!("[{} prompt tokens in {:.1} s, {} tokens at {:.1} tok/s, {:.1} GB RAM]", ids.len(), pre, n, n as f64 / dec.max(1e-9), peak_rss_mb() / 1000.0);
 }
 
 /// GGUF prompt: comma-separated token ids, or text. Text is a user message in the chat template

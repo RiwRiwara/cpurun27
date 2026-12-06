@@ -102,13 +102,30 @@ work), so treat small differences between the tables and the replays as noise.
 ## Quick start
 
 ```bash
-# Rust (once): curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-git clone https://github.com/RiwRiwara/cpurun27 && cd cpurun27
-bash scripts/get_bonsai.sh     # Bonsai 2.5 27B with its MTP head, 6.2 GB, checked by sha256
-bash scripts/chat27.sh         # builds, serves on http://127.0.0.1:8080 and opens the chat page
+curl -fsSL https://raw.githubusercontent.com/RiwRiwara/cpurun27/main/install.sh | sh
+cpurun27 serve      # downloads the model that fits this machine's RAM; chat on http://127.0.0.1:8080
 ```
 
-The first start repacks the weights into `models/<model>.tl` (~6 GB, about 40 s). Later starts take
+Prebuilt for macOS on Apple Silicon, Linux arm64 and Linux x86-64 (AVX2). Other commands:
+
+```bash
+cpurun27 models                      # the models, their size and RAM, and the one recommended here
+cpurun27 serve 27b-1bit              # a given model: 27b, 27b-1bit, 9b, 4b, 2b (or a .gguf path)
+cpurun27 run 9b "Explain how a CPU cache works."   # one answer in the terminal
+cpurun27 pull 27b                    # download only (~/.cpurun27/models, CPURUN_MODELS to change)
+```
+
+The recommended model: 27b with 16 GB of RAM or more, 27b-1bit with 8 GB, 9b with 4 GB.
+
+From source (Rust):
+
+```bash
+git clone https://github.com/RiwRiwara/cpurun27 && cd cpurun27
+cargo build --release
+target/release/cpurun27 serve        # or: bash scripts/get_bonsai.sh && bash scripts/chat27.sh
+```
+
+The first start repacks the weights into `<model>.tl` next to the model (~6 GB for 27b, about 40 s). Later starts take
 seconds.
 
 <p align="center"><img src="docs/img/chat.png" alt="The chat page served by cpurun27" width="760"></p>

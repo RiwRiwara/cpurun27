@@ -1,6 +1,6 @@
 [package]
 name = "cpurun27"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Run a 27B ternary LLM (Ternary Bonsai) on the CPU of a Mac in ~7 GB of RAM: Rust, no GPU."
 license = "Apache-2.0"

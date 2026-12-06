@@ -1,0 +1,37 @@
+# Build, unit tests and a short answer from the 2B model on GitHub's own machines:
+# macOS arm64 (M1: no i8mm, no SME, so the fallback paths), Linux arm64 and Linux x86-64 (AVX2).
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, ubuntu-22.04-arm, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: CPU
+        run: |
+          uname -m
+          if [ "$(uname)" = Darwin ]; then sysctl -n machdep.cpu.brand_string hw.memsize hw.optional.arm.FEAT_I8MM hw.optional.arm.FEAT_SME2 2>/dev/null || true
+          else lscpu | grep -E 'Model name|^CPU\(s\)|Flags' | cut -c1-200; fi
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release
+      - run: cargo test --release
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cpurun27/models/Ternary-Bonsai-2-2B-PTQ1_0.gguf
+          key: model-2b
+      - name: Answer one prompt with the 2B model
+        run: target/release/cpurun27 run 2b "What is the capital of Thailand? Answer in one sentence." -n 40 | tee answer.txt && grep -qi bangkok answer.txt
