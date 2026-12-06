@@ -1,5 +1,5 @@
 # Build, unit tests and a short answer from the 2B model on GitHub's own machines:
-# macOS arm64 (M1: no i8mm, no SME, so the fallback paths), Linux arm64 and Linux x86-64 (AVX2).
+# macOS arm64 (M1 class: no i8mm or SME, so the fallback paths), Linux arm64 and Linux x86-64 (AVX2).
 name: ci
 on:
   push:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, ubuntu-22.04-arm, ubuntu-22.04]
+        os: [macos-15, ubuntu-22.04-arm, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

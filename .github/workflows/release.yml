@@ -18,7 +18,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: macos-14, asset: cpurun27-macos-arm64 }
+          - { os: macos-15, asset: cpurun27-macos-arm64 }
           - { os: ubuntu-22.04-arm, asset: cpurun27-linux-arm64 }    # glibc 2.35+
           - { os: ubuntu-22.04, asset: cpurun27-linux-x86_64 }       # glibc 2.35+, AVX2/FMA/F16C (x86-64-v3)
     runs-on: ${{ matrix.os }}
