@@ -129,6 +129,29 @@ print(reply.choices[0].message.content)
 
 Also tested with [Open WebUI](scripts/openwebui.sh) and [Continue](docs/continue-config.yaml).
 
+### Coding agent: OpenCode
+
+[OpenCode](https://opencode.ai) works with cpurun27 as its model: it reads files, edits them and
+runs the tests itself.
+
+```bash
+CTX=65536 bash scripts/chat27.sh                  # serve with a 64K context (OPEN=0: no browser)
+cp docs/opencode.json /path/to/your/project/      # in another terminal
+cd /path/to/your/project && opencode
+```
+
+- **Use a 64K context.** OpenCode's system prompt and tools are ~19K tokens. With 32K it summarizes
+  the conversation after every tool call and never finishes.
+- **The first request takes ~8 minutes** (19K tokens read at ~40 tok/s). The server saves that state
+  on disk (`~/.cpurun27/state/`), so later sessions, even after a restart, load it in 0.2 s.
+- After that each request continues from the previous one: 99% of the prompt came from the cache in
+  our test, and each request read only 7–230 new tokens. At a 20K context it writes ~11 tok/s.
+- On a small test project, two tasks (change a function, add tests) took 62 s and 97 s with 4 and 8
+  requests, and all tests passed. Aider also works, but it puts the files at the start of the prompt,
+  so after an edit it reads most of the prompt again (~40% from the cache, 25–40 s per request).
+- OpenCode runs shell commands. Without `--auto` it asks before each one; with it, it may install
+  packages (it ran `pip install --break-system-packages` in our test).
+
 ## Results
 
 What fits in the memory of an 8 GB Mac, CPU only: Ternary Bonsai 27B on cpurun27, against a 9B model
