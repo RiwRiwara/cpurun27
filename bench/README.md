@@ -7,7 +7,7 @@ Run from anywhere; each script moves to the repo root itself. Models go in `mode
 
 | script | what it does |
 |---|---|
-| `ab.py` | neutral speed measurement: one version (`ab.py HEAD`), two against each other (`ab.py v0.2.0 HEAD`), or the machine's own spread (`ab.py HEAD HEAD`); fixed prompts from the public eval sets, alternating order, every run kept, verdict only when all 6 rounds agree → `ab/` |
+| `ab.py` | neutral speed measurement: one version (`ab.py HEAD`), two against each other (`ab.py v0.2.0 HEAD`), or the machine's own spread (`ab.py HEAD HEAD`); fixed prompts from the public eval sets, alternating order, every run kept, verdict only when all 6 rounds agree; waits until you are not using the Mac and reruns any run you disturbed → `ab/` |
 | `mac_27b.sh` | tokenizer and KL against llama.cpp, generation, server tests (needs `scripts/get_llama_prism.sh`) |
 | `mac_spec_server.sh` | server with speculation (MTP) on vs off: identical replies, speedup |
 | `mac_parallel.sh` | several requests at once: identical replies, total speed, an agent's side request (`parallel.py`, `agent_side.py`) |

@@ -17,12 +17,18 @@ The rules are fixed here, before any result is seen, and are the same for both s
     difference". With an A/A result on file, a median difference inside the A/A spread is also
     reported as no clear difference.
   - The machine state (swap, free memory, load, CPU speed limit) is recorded before and after.
+  - Your own use of the computer is kept out: each run waits until nobody has touched the keyboard or
+    mouse for IDLE seconds (120) and other programs use little CPU; a run during which the keyboard or
+    mouse was used, or other programs used more than BUSY % CPU (50 = half a core), is discarded and
+    run again. This rule looks only at the machine, never at the result; discarded runs are counted
+    and kept in the JSON. The Mac is kept awake (caffeinate) until the end, so it can run overnight.
 
 Environment: MODEL (default models/bonsai-2.5-27b-mtp.gguf), ROUNDS (6), TESTS (all:
-pp512,pp2k,pp8k,tg128), COOL (seconds between runs, 3), STRICT=1 (stop if the machine is not idle).
+pp512,pp2k,pp8k,tg128), COOL (seconds between runs, 3), STRICT=1 (stop if the machine is not idle),
+IDLE (120), BUSY (50).
 Results: bench/ab/<date>-<a>-vs-<b>.md and .json.
 """
-import json, os, re, statistics, subprocess, sys, time
+import json, os, re, statistics, subprocess, sys, threading, time
 from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -30,6 +36,8 @@ os.chdir(ROOT)
 MODEL = os.path.abspath(os.environ.get("MODEL", "models/bonsai-2.5-27b-mtp.gguf"))
 ROUNDS = int(os.environ.get("ROUNDS", "6"))
 COOL = float(os.environ.get("COOL", "3"))
+IDLE = float(os.environ.get("IDLE", "120"))
+BUSY = float(os.environ.get("BUSY", "50"))
 TESTS_ALL = {
     # name: (approximate prompt characters, tokens to generate)
     "pp512": (2000, 32),
@@ -126,17 +134,86 @@ def check_idle(m):
     return issues
 
 
+# ---------------------------------------------------------------- keeping your own use out
+
+def user_idle_s():
+    """Seconds since the last keyboard or mouse input (macOS HIDIdleTime)."""
+    for line in sh("ioreg -c IOHIDSystem").stdout.splitlines():
+        if "HIDIdleTime" in line:
+            return int(line.split()[-1]) / 1e9
+    return float("inf")
+
+
+def others_cpu():
+    """CPU % of every process except cpurun27 and this script (ps: recent average per process)."""
+    me = os.getpid()
+    tot = 0.0
+    for line in sh(["ps", "-Ao", "pid=,pcpu=,comm="]).stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3:
+            continue
+        pid, cpu, comm = int(parts[0]), float(parts[1]), parts[2]
+        if pid == me or "cpurun27" in comm:
+            continue
+        tot += cpu
+    return tot
+
+
+def wait_idle():
+    shown = False
+    while True:
+        idle, busy = user_idle_s(), others_cpu()
+        if idle >= IDLE and busy < BUSY:
+            return
+        if not shown:
+            print(f"  waiting: keyboard/mouse idle {idle:.0f}/{IDLE:.0f} s, other programs {busy:.0f}% CPU (< {BUSY:.0f}%) ...", flush=True)
+            shown = True
+        time.sleep(10)
+
+
 # ---------------------------------------------------------------- runs
 
-def run(binp, test):
+def run(binp, test, guard=True):
+    """One run; with guard, returns None if your use of the machine disturbed it."""
     chars, n = TESTS_ALL[test]
     env = {**os.environ, "CPURUN_MTP": "0"}
+    if guard:
+        wait_idle()
+    peak = [0.0]
+    stop = threading.Event()
+
+    def watch():
+        while not stop.wait(2):
+            peak[0] = max(peak[0], others_cpu())
+    w = threading.Thread(target=watch, daemon=True)
+    w.start()
+    t0 = time.time()
     r = sh([binp, MODEL, "-m", "gen", "-t", "0", "-n", str(n), "-i", prompt(chars)], env=env, timeout=3600)
+    took = time.time() - t0
+    stop.set()
+    w.join()
+    touched = user_idle_s() < took
+    if guard and (touched or peak[0] >= BUSY):
+        why = "keyboard/mouse used" if touched else f"other programs {peak[0]:.0f}% CPU"
+        print(f"  discarded ({why}), running again", flush=True)
+        DISCARDED.append({"test": test, "bin": binp, "why": why, "time": datetime.now().isoformat(timespec="seconds")})
+        return None
     m = LINE.search(r.stderr + r.stdout)
     if not m:
         sys.exit(f"{binp}: no result line\n{(r.stderr + r.stdout)[-2000:]}")
     ptok, psec, pps, gen, tgs, rss = m.groups()
     return {"prompt_tok": int(ptok), "prompt_s": float(psec), "pp_tok_s": float(pps), "gen_tok": int(gen), "tg_tok_s": float(tgs), "peak_rss_mb": int(rss)}
+
+
+DISCARDED = []
+
+
+def guarded(binp, test):
+    for _ in range(20):
+        res = run(binp, test)
+        if res is not None:
+            return res
+    sys.exit("20 runs in a row were disturbed: stopping")
 
 
 def metric(test):
@@ -158,6 +235,7 @@ def main():
         binp, sha = build(ref)
         sides.append({"ref": ref, "commit": sha, "bin": binp})
     pair = len(sides) == 2
+    subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])  # stay awake until this script ends
     if pair and sides[0]["bin"] == sides[1]["bin"]:
         print("A/A: the same build on both sides (measures the machine's own variation)")
     before = machine()
@@ -172,12 +250,12 @@ def main():
     for test in TESTS:
         for k, s in enumerate(sides):
             print(f"{test}: warm-up {names[k]}", flush=True)
-            run(s["bin"], test)
+            run(s["bin"], test, guard=False)
         for rnd in range(ROUNDS):
             order = list(range(len(sides))) if rnd % 2 == 0 else list(reversed(range(len(sides))))
             for k in order:
                 time.sleep(COOL)
-                res = run(sides[k]["bin"], test)
+                res = guarded(sides[k]["bin"], test)
                 res["round"] = rnd
                 runs[test][names[k]].append(res)
                 print(f"{test} round {rnd + 1}/{ROUNDS} {names[k]}: {res[metric(test)]:.2f} tok/s", flush=True)
@@ -190,7 +268,7 @@ def main():
             if f.endswith(".json") and "-aa-" in f:
                 aa = json.load(open(os.path.join(OUT, f)))
     report = {"protocol": "bench/ab.py", "model": os.path.basename(MODEL), "rounds": ROUNDS, "sides": [{k: v for k, v in s.items() if k != "bin"} for s in sides],
-              "machine_before": before, "machine_after": after, "minutes": round((time.time() - t0) / 60, 1), "tests": {}}
+              "machine_before": before, "machine_after": after, "discarded": DISCARDED, "minutes": round((time.time() - t0) / 60, 1), "tests": {}}
     lines = []
     title = f"{sides[0]['ref']} ({sides[0]['commit']})" + (f" vs {sides[1]['ref']} ({sides[1]['commit']})" if pair else "")
     lines.append(f"# cpurun27 speed: {title}\n")
@@ -198,7 +276,7 @@ def main():
                  f"warm-up run not counted, temperature 0, no speculation. {report['minutes']} min.\n")
     lines.append(f"Machine before: swap {before['swap_used_mb']:.0f} MB, free memory {before['mem_free_pct']}%, load {before['load_1m']}, "
                  f"CPU speed limit {before['cpu_speed_limit_pct']:.0f}%. After: swap {after['swap_used_mb']:.0f} MB, load {after['load_1m']}, "
-                 f"limit {after['cpu_speed_limit_pct']:.0f}%." + (" **Not idle: " + "; ".join(issues) + ".**" if issues else "") + "\n")
+                 f"limit {after['cpu_speed_limit_pct']:.0f}%. Runs discarded because the machine was in use: {len(DISCARDED)}." + (" **Not idle: " + "; ".join(issues) + ".**" if issues else "") + "\n")
     if pair:
         lines.append("| test | tokens | A median (min–max) | B median (min–max) | B/A median (rounds min–max) | rounds B faster | verdict | peak RAM A / B |")
         lines.append("|---|---|---|---|---|---|---|---|")
